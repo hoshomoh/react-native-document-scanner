@@ -17,6 +17,11 @@ enum ScannerError: Error {
     /// The user cancelled the scanning process.
     case canceled
 
+    /// Any error as a `ScannerError`: scanner errors pass through, others become `operationFailed`.
+    static func wrapping(_ error: Error) -> ScannerError {
+        return (error as? ScannerError) ?? .operationFailed(error.localizedDescription)
+    }
+
     /// Stable error code passed as the promise rejection code.
     var code: String {
         switch self {

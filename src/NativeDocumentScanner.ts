@@ -223,85 +223,45 @@ export interface ScanMetadata {
  * input order — use `sourceIndex` and `pageIndex` to map back.
  */
 export interface ScanResult {
-  /** The local file URI of the processed page image (e.g., file:///...). */
-  uri?: string;
+  /**
+   * Local `file://` URI of the processed page image, in the app's cache or
+   * temporary directory. The app owns the file: copy it somewhere permanent
+   * or delete it when done.
+   */
+  uri: string;
   /** MIME type of the file at `uri`: `image/jpeg` or `image/png`. */
-  mimeType?: string;
+  mimeType: string;
   /** Size of the file at `uri`, in bytes. */
-  size?: number;
+  size: number;
   /** Width of the page image, in pixels. */
-  width?: number;
+  width: number;
   /** Height of the page image, in pixels. */
-  height?: number;
+  height: number;
   /** Index of the source in `processDocuments({ images })`, or of the scanned page. */
-  sourceIndex?: number;
+  sourceIndex: number;
   /** 0-based page number within the source: the PDF page, otherwise 0. */
-  pageIndex?: number;
-  /** The Base64 encoded string of the image (if requested). */
+  pageIndex: number;
+  /** The output file as base64 (with `includeBase64`). */
   base64?: string;
-  /** The full text extracted from the page, preserving layout. */
+  /** The full text of the page (with `includeText`). V2 preserves the visual layout. */
   text?: string;
-  /** Array of structured text blocks with metadata. */
+  /** Text blocks in reading order (with `includeText`). */
   blocks?: TextBlock[];
-  /** iOS 26+ document structure (if requested with `includeStructure`). */
+  /** iOS 26+ document structure (with `includeStructure`). */
   structure?: DocumentStructure;
-  /** Configuration and engine metadata for this result. */
-  metadata?: ScanMetadata;
+  /** Platform, engine, filter and version used to produce this result. */
+  metadata: ScanMetadata;
 }
 
-/**
- * Base configuration options shared by scan and process operations.
- * (Documentation only — see the Codegen note at the top of the file.)
+/*
+ * ScanOptions and ProcessOptions repeat their shared fields because Codegen
+ * only generates struct fields declared directly on an interface.
  */
-export interface BaseOptions {
-  /** Compression quality (0.0 to 1.0) for JPEG. Default is 1.0. */
-  quality?: number;
-  /** Output image format. Use the `Format` constant for type-safe values. Default is 'jpg'. */
-  format?: FormatType;
-  /**
-   * Post-processing filter to apply.
-   * - `color`: No filter (default).
-   * - `grayscale`: Desaturates the image.
-   * - `monochrome`: High-contrast black & white (best for OCR).
-   * - `denoise`: Reduces image noise (improves OCR on noisy photos).
-   * - `sharpen`: Enhances edge clarity (improves OCR on blurry text).
-   * - `ocrOptimized`: Full pipeline: denoise → sharpen → monochrome (best accuracy).
-   */
-  filter?: FilterType;
-  /** Whether to include the base64 string in the result. Default is false. */
-  includeBase64?: boolean;
-  /** Whether to perform OCR and include text/blocks. */
-  includeText?: boolean;
-  /**
-   * Version of the text recognizer to use.
-   * - 1: Raw output (standard Vision/ML Kit behavior).
-   * - 2: Heuristic enhanced (Adaptive Clustering for layout preservation). Default.
-   */
-  textVersion?: number;
-  /**
-   * iOS only. BCP 47 languages to recognize, in priority order (e.g. `['de-DE', 'en-US']`).
-   * Turns off automatic language detection. Android's bundled model reads all
-   * Latin-script languages and ignores this.
-   */
-  recognitionLanguages?: string[];
-  /**
-   * iOS only. Extra words (shop names, product codes) to prefer during recognition.
-   * Apple applies them only when language correction is on — see `languageCorrection`.
-   */
-  customWords?: string[];
-  /**
-   * iOS only. Overrides Vision's language correction. Default: on for V1,
-   * off for V2 (correction can merge columns and alter numbers).
-   */
-  languageCorrection?: boolean;
-  /** iOS 26+ only. Adds `structure` (tables, lists, barcodes, detected data) to each result. Default false. */
-  includeStructure?: boolean;
-}
 
-/** Configuration options for the Document Scanner. */
+/** Options for `scanDocuments`. */
 export interface ScanOptions {
   /**
-   * Maximum number of pages to scan. 0 = unlimited. Android passes it to ML Kit's
+   * Pages to keep, 1–100. 0 or absent = all pages. Android passes it to ML Kit's
    * page limit; iOS keeps the first N pages (VisionKit has no limit option).
    */
   maxPageCount?: number;
@@ -309,64 +269,93 @@ export interface ScanOptions {
   scannerMode?: ScannerMode;
   /** Android only. Lets the user import a photo from the gallery inside the scanner. Default true. */
   galleryImportAllowed?: boolean;
-  /** Compression quality (0.0 to 1.0) for JPEG. Default is 1.0. */
-  quality?: number;
-  /** Output image format. Default is FormatType.JPG. */
-  format?: FormatType;
-  /** Post-processing filter. Default is FilterType.COLOR. */
-  filter?: FilterType;
-  /** Whether to include the base64 string in the result. Default is false. */
-  includeBase64?: boolean;
-  /** Whether to perform OCR and include text/blocks. Default false. */
+  /** Run OCR and return `text` / `blocks`. Default false. */
   includeText?: boolean;
-  /** Version of the text recognizer to use (1 = Raw, 2 = Heuristic). Default 2. */
+  /** JPEG quality, 0.1–1.0 (lower values are raised to 0.1). Default 1.0. */
+  quality?: number;
+  /** Output file format. Default `FormatType.JPG`. */
+  format?: FormatType;
+  /**
+   * Filter applied before saving and OCR. Default `FilterType.COLOR` (none).
+   * `OCR_OPTIMIZED` (denoise → sharpen → monochrome) helps with phone photos.
+   */
+  filter?: FilterType;
+  /** Also return the output file as base64. Default false. */
+  includeBase64?: boolean;
+  /** Version of the text recognizer: 1 = raw platform output, 2 = layout-preserving. Default 2. */
   textVersion?: number;
-  /** iOS only. See `BaseOptions.recognitionLanguages`. */
+  /**
+   * iOS only. BCP 47 languages to recognize, in priority order (e.g. `['de-DE', 'en-US']`;
+   * `'de'` matches `de-DE`). Turns off automatic language detection. An unsupported
+   * language rejects with `CONFIGURATION_ERROR`. Android's bundled model reads all
+   * Latin-script languages and ignores this.
+   */
   recognitionLanguages?: string[];
-  /** iOS only. See `BaseOptions.customWords`. */
+  /**
+   * iOS only. Extra words (shop names, product codes) to prefer during recognition.
+   * Vision applies them only when language correction is on — see `languageCorrection`.
+   */
   customWords?: string[];
-  /** iOS only. See `BaseOptions.languageCorrection`. */
+  /**
+   * iOS only. Vision's language correction. Default: on for V1, off for V2
+   * (correction can merge receipt columns and alter numbers).
+   */
   languageCorrection?: boolean;
-  /** iOS 26+ only. See `BaseOptions.includeStructure`. */
+  /** iOS 26+ only. Adds `structure` (tables, lists, barcodes, detected data). Default false. */
   includeStructure?: boolean;
 }
 
-/** Configuration options for processing existing images and PDFs. */
+/** Options for `processDocuments`. */
 export interface ProcessOptions {
   /**
    * Sources to process, in order. Each can be:
-   * - A file URI (`file:///…`) or absolute path — an image or a PDF.
-   * - Android: a `content://` URI (system photo picker, document picker,
-   *   MediaStore) or `android.resource://` URI.
-   * - A data URI (`data:image/jpeg;base64,…`, `data:application/pdf;base64,…`)
+   * - A `file://` URI, or an absolute path to an existing file — an image or a PDF.
+   * - Android: a `content://` URI (photo picker, document picker, MediaStore) or
+   *   an `android.resource://` URI.
+   * - A base64 data URI (`data:image/jpeg;base64,…`, `data:application/pdf;base64,…`)
    *   or a raw base64 string.
    *
-   * iOS Photos `ph://` identifiers are not accepted: pickers such as
-   * expo-image-picker and react-native-image-picker return a copied `file://`
-   * URI — pass that. PDFs are detected from their content, not the extension.
+   * Not accepted (rejected with `INVALID_SOURCE`): remote URLs and any other
+   * URI scheme — nothing is ever downloaded — and iOS Photos `ph://`
+   * identifiers (pickers such as expo-image-picker return a copied `file://`
+   * URI; pass that). PDFs are detected from their content, not the extension.
    */
   images: string[];
-  /** Maximum pages rendered from each PDF source (1–100). Default 100. */
+  /** Pages rendered from each PDF, 1–100. 0 or absent = all pages (up to 100). */
   maxPageCount?: number;
-  /** Compression quality (0.0 to 1.0) for JPEG. Default is 1.0. */
-  quality?: number;
-  /** Output image format. Default is FormatType.JPG. */
-  format?: FormatType;
-  /** Post-processing filter. Default is FilterType.COLOR. */
-  filter?: FilterType;
-  /** Whether to include the base64 string in the result. Default is false. */
-  includeBase64?: boolean;
-  /** Whether to perform OCR and include text/blocks. Default true. */
+  /** Run OCR and return `text` / `blocks`. Default true. */
   includeText?: boolean;
-  /** Version of the text recognizer to use (1 = Raw, 2 = Heuristic). Default 2. */
+  /** JPEG quality, 0.1–1.0 (lower values are raised to 0.1). Default 1.0. */
+  quality?: number;
+  /** Output file format. Default `FormatType.JPG`. */
+  format?: FormatType;
+  /**
+   * Filter applied before saving and OCR. Default `FilterType.COLOR` (none).
+   * `OCR_OPTIMIZED` (denoise → sharpen → monochrome) helps with phone photos.
+   */
+  filter?: FilterType;
+  /** Also return the output file as base64. Default false. */
+  includeBase64?: boolean;
+  /** Version of the text recognizer: 1 = raw platform output, 2 = layout-preserving. Default 2. */
   textVersion?: number;
-  /** iOS only. See `BaseOptions.recognitionLanguages`. */
+  /**
+   * iOS only. BCP 47 languages to recognize, in priority order (e.g. `['de-DE', 'en-US']`;
+   * `'de'` matches `de-DE`). Turns off automatic language detection. An unsupported
+   * language rejects with `CONFIGURATION_ERROR`. Android's bundled model reads all
+   * Latin-script languages and ignores this.
+   */
   recognitionLanguages?: string[];
-  /** iOS only. See `BaseOptions.customWords`. */
+  /**
+   * iOS only. Extra words (shop names, product codes) to prefer during recognition.
+   * Vision applies them only when language correction is on — see `languageCorrection`.
+   */
   customWords?: string[];
-  /** iOS only. See `BaseOptions.languageCorrection`. */
+  /**
+   * iOS only. Vision's language correction. Default: on for V1, off for V2
+   * (correction can merge receipt columns and alter numbers).
+   */
   languageCorrection?: boolean;
-  /** iOS 26+ only. See `BaseOptions.includeStructure`. */
+  /** iOS 26+ only. Adds `structure` (tables, lists, barcodes, detected data). Default false. */
   includeStructure?: boolean;
 }
 

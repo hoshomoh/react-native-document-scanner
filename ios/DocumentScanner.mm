@@ -85,7 +85,7 @@ static void putStringArray(NSMutableDictionary *dict, NSString *key,
                                                    resolve:resolve
                                                     reject:reject];
   } else {
-    reject(@"impl_error", @"Swift implementation not found", nil);
+    reject(@"OPERATION_FAILED", @"Operation Failed: native implementation not found", nil);
   }
 }
 
@@ -137,7 +137,7 @@ static void putStringArray(NSMutableDictionary *dict, NSString *key,
                                                       resolve:resolve
                                                        reject:reject];
   } else {
-    reject(@"impl_error", @"Swift implementation not found", nil);
+    reject(@"OPERATION_FAILED", @"Operation Failed: native implementation not found", nil);
   }
 }
 

@@ -86,7 +86,7 @@ export function isScannerError(
   error: unknown,
   code?: ScannerErrorCode
 ): error is ScannerError {
-  if (typeof error !== 'object' || error === null || !('code' in error)) {
+  if (!(error instanceof Error) || !('code' in error)) {
     return false;
   }
   const actual = (error as { code: unknown }).code;

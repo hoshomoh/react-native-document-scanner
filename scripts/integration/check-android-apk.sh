@@ -16,14 +16,24 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APK="${1:-$ROOT/example/android/app/build/outputs/apk/release/app-release.apk}"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-BUILD_TOOLS="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
-READELF="$(ls -d "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf 2>/dev/null | sort -V | tail -1)"
+# Newest match of a glob, or empty. `|| true`: with pipefail, a glob that matches
+# nothing would otherwise abort the script before it can print a useful error.
+newest() {
+  { ls -d "$@" 2>/dev/null || true; } | sort -V | tail -1
+}
+BUILD_TOOLS="$(newest "$SDK"/build-tools/*)"
+READELF="$(newest "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf)"
 status=0
+
+if [ -z "$BUILD_TOOLS" ]; then
+  echo "✖ Android build-tools not found under $SDK (set ANDROID_HOME)"
+  exit 1
+fi
 
 echo "▸ APK: $APK"
 
 echo "▸ Library manifest"
-LIB_MANIFEST="$(find "$ROOT/android/build/intermediates" -path '*merged_manifest*' -name AndroidManifest.xml 2>/dev/null | head -1)"
+LIB_MANIFEST="$( { find "$ROOT/android/build/intermediates" -path '*merged_manifest*' -name AndroidManifest.xml 2>/dev/null || true; } | head -1)"
 if [ -z "$LIB_MANIFEST" ]; then
   echo "✖ Library merged manifest not found (build the example first)"
   status=1
@@ -37,6 +47,7 @@ fi
 
 echo "▸ APK permissions"
 permissions="$("$BUILD_TOOLS/aapt2" dump permissions "$APK")"
+# shellcheck disable=SC2001  # indenting every line is clearer with sed
 echo "$permissions" | sed 's/^/    /'
 if echo "$permissions" | grep -q -E "android.permission.(INTERNET|ACCESS_NETWORK_STATE)"; then
   echo "✖ Network permission in the release APK"
@@ -67,7 +78,10 @@ else
       fi
     done
   done < <(find "$work" -name '*.so')
-  [ $misaligned -eq 0 ] && echo "✔ All $(find "$work" -name '*.so' | wc -l | tr -d ' ') native libraries are 16 KB aligned"
+  abis="$(find "$work/lib" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | tr '\n' ' ')"
+  if [ $misaligned -eq 0 ]; then
+    echo "✔ All $(find "$work" -name '*.so' | wc -l | tr -d ' ') native libraries are 16 KB aligned (ABIs: $abis)"
+  fi
 fi
 
 if "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"; then

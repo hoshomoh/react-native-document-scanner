@@ -15,14 +15,14 @@ A React Native library for scanning documents and reading them on the device: th
 
 ## Platform Support
 
-| Feature            | iOS (16+)                                       | Android (API 24+)                                  |
-| ------------------ | ----------------------------------------------- | -------------------------------------------------- |
-| Document scanning  | VisionKit document camera                       | ML Kit Document Scanner (Google Play services)     |
-| OCR                | Vision (`RecognizeDocumentsRequest` on iOS 26+) | ML Kit Text Recognition, bundled Latin model       |
-| PDF input          | CoreGraphics                                    | `PdfRenderer`                                      |
-| Document structure | iOS 26+                                         | —                                                  |
-| Coordinate origin  | **Top-left**                                    | **Top-left**                                       |
-| 16 KB memory pages | n/a                                             | ✅ all native libraries 16 KB aligned (CI-checked) |
+| Feature            | iOS (16+)                                       | Android (API 24+)                                                    |
+| ------------------ | ----------------------------------------------- | -------------------------------------------------------------------- |
+| Document scanning  | VisionKit document camera                       | ML Kit Document Scanner (Google Play services)                       |
+| OCR                | Vision (`RecognizeDocumentsRequest` on iOS 26+) | ML Kit Text Recognition, bundled Latin model                         |
+| PDF input          | CoreGraphics                                    | `PdfRenderer`                                                        |
+| Document structure | iOS 26+                                         | —                                                                    |
+| Coordinate origin  | **Top-left**                                    | **Top-left**                                                         |
+| 16 KB memory pages | n/a                                             | ✅ native libraries 16 KB aligned (arm64-v8a and x86_64, CI-checked) |
 
 ---
 
@@ -32,7 +32,7 @@ A React Native library for scanning documents and reading them on the device: th
 
 - **iOS**: VisionKit and Vision only. Text recognition, document structure and data detection use models that ship with iOS.
 - **Android OCR**: the ML Kit text recognition model is **bundled** into your app (`com.google.mlkit:text-recognition`). It works offline from first launch; nothing is downloaded.
-- **Remote sources are refused**: `processDocuments` only reads local sources and rejects `http(s)://` with `INVALID_SOURCE`.
+- **Remote sources are refused**: `processDocuments` only reads local sources; `http(s)://` and any other URI scheme are rejected with `INVALID_SOURCE` before anything is opened.
 - **No permissions**: the library's Android manifest declares no permissions (not even CAMERA: ML Kit's scanner uses Google Play services' camera permission).
 
 Two things outside the library's control on Android:
@@ -83,6 +83,12 @@ The bundled text recognition model adds about **4 MB per CPU architecture** to y
 ext {
   bundledTextRecognition = false
 }
+```
+
+With the unbundled model, also ask Play to download it at install time instead of on first use (until it arrives, OCR rejects with `OPERATION_FAILED`), in your app's `AndroidManifest.xml` inside `<application>`:
+
+```xml
+<meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
 ```
 
 ### Expo
@@ -153,19 +159,21 @@ for (const r of results) {
 
 Accepted sources:
 
-| Source                                                  | iOS                                             | Android |
-| ------------------------------------------------------- | ----------------------------------------------- | ------- |
-| `file://` URI or absolute path (image or PDF)           | ✅                                              | ✅      |
-| `content://` (photo picker, document picker)            | —                                               | ✅      |
-| `android.resource://`                                   | —                                               | ✅      |
-| `data:image/…;base64,` / `data:application/pdf;base64,` | ✅                                              | ✅      |
-| Raw base64 string                                       | ✅                                              | ✅      |
-| `ph://` (Photos identifiers)                            | ❌ — pass the `file://` URI your picker returns | —       |
-| `http(s)://`                                            | ❌ (never fetched)                              | ❌      |
+| Source                                                    | iOS                                             | Android |
+| --------------------------------------------------------- | ----------------------------------------------- | ------- |
+| `file://` URI or absolute path (image or PDF)             | ✅                                              | ✅      |
+| `content://` (photo picker, document picker)              | —                                               | ✅      |
+| `android.resource://`                                     | —                                               | ✅      |
+| `data:…;base64,` (image or PDF; other encodings rejected) | ✅                                              | ✅      |
+| Raw base64 string                                         | ✅                                              | ✅      |
+| `ph://` (Photos identifiers)                              | ❌ — pass the `file://` URI your picker returns | —       |
+| `http(s)://` or any other scheme                          | ❌ never fetched                                | ❌      |
 
-PDFs are detected from their content (`%PDF`), not the extension. Each page is rendered with a 2480 px long side (≈ A4 at 300 dpi), up to `maxPageCount` pages per PDF (default and max 100). Results come back in input order: one per image, one per PDF page. Photos with EXIF rotation are processed upright. On Android, very large photos are downsampled to a 4096 px long side.
+PDFs are detected from their content (`%PDF` in the first 1 KB), not the extension. Pages are rendered one at a time at 300 dpi (an A4 page is 2479 × 3508 px), capped at 16 MP per page, up to `maxPageCount` pages per PDF (0 or absent = all, max 100). Results come back in input order: one per image, one per PDF page. Photos with EXIF rotation (including mirrored) are processed upright; photos above 24 MP are downsampled.
 
 If any source cannot be read, the promise rejects with `INVALID_SOURCE` and a message naming the source's index — before any OCR work starts.
+
+Output files (`result.uri`) are written to the app's cache (Android) or temporary directory (iOS; encrypted while the device is locked) and belong to your app: copy the ones you keep and delete the rest. `processDocuments` reads any file your app can read, so only pass sources your app chose (a picker result, your own files) — never paths taken from untrusted input. Untrusted PDFs are parsed in your app's process by the platform PDF renderer.
 
 ### 3. Read receipt fields
 
@@ -176,9 +184,10 @@ import {
 } from '@hoshomoh/react-native-document-scanner';
 
 const [page] = await processDocuments({ images: [receiptUri] });
+if (!page) return;
 const receipt = parseReceipt(page);
 
-receipt.total?.value; // "46.20"   — decimal string, never a float
+receipt.total?.value; // "46.20"   — decimal string, never a float; refunds are negative ("-12.00")
 receipt.currency?.value; // "USD"  — ISO 4217, only when printed
 receipt.merchant?.value; // "GREENLEAF MARKET"
 receipt.date?.value; // "2026-11-22"
@@ -187,7 +196,9 @@ receipt.total?.confidence; // 0–1
 receipt.total?.sources; // [{ text, lineIndex, blockIndices }] → page.blocks[i]
 ```
 
-`parseReceipt` accepts a `ScanResult`, `{ text, blocks }`, or a plain string. It handles comma and dot decimals with thousand separators (`46,20`, `1.234,56`, `1,234.56`, `1 234,56`), total keywords in English, German, Spanish, French and Turkish (`TOTAL`, `SUMME`, `ZU ZAHLEN`, `TOTAL À PAYER`, `IMPORTE`, `TOPLAM`, …) — choosing the total over subtotal, tax, cash and change lines — currency symbols and codes (`€`, `£`, `$`, `₦`, `₺`/`TL`, `EUR`, `NGN`, …) and dates like `22.11.2026`, `22/11/2026`, `2026-11-22`, `22.11.26`, `22 Nov 2026`. Ambiguous dates such as `03/04/2026` are read month-first only for USD receipts; pass `{ dateOrder: DateOrder.DMY }` to force an order.
+`parseReceipt` accepts a `ScanResult`, `{ text, blocks }`, or a plain string. It handles comma and dot decimals with thousand separators (`46,20`, `1.234,56`, `1,234.56`, `1 234,56`), total keywords in English, German, Spanish, French and Turkish (`TOTAL`, `SUMME`, `ZU ZAHLEN`, `TOTAL À PAYER`, `IMPORTE`, `TOPLAM`, …) — choosing the total over subtotal, tax, cash and change lines — currency symbols and codes (`€`, `£`, `$`, `₦`, `₺`/`TL`, `EUR`, `NGN`, …) and dates like `22.11.2026`, `22/11/2026`, `2026-11-22`, `22.11.26`, `22 Nov 2026`. Ambiguous dates such as `03/04/2026` are read day-first unless the receipt is clearly American — `USD`/`US$` printed, or a US ZIP code or phone number; a bare `$` alone is not enough (Australia, Canada and Mexico use it too) and is reported as `USD` with lower confidence. Pass `{ dateOrder: DateOrder.MDY }` (or `DMY`, `YMD`) to force an order.
+
+**Refunds:** a labelled total printed as negative — `-12.00`, `-$12.00`, `$-12.00`, `(12.00)`, `12.00-`, `12.00 CR` — is returned with a leading minus (`"-12.00"`). A minus between two numbers is subtraction, not a sign.
 
 ### 4. Document structure (iOS 26+)
 
@@ -196,6 +207,7 @@ const [page] = await processDocuments({
   images: [invoiceUri],
   includeStructure: true,
 });
+if (!page) return;
 
 page.structure?.tables[0]?.cells; // [{ text, row, column, rowSpan, columnSpan, frame }]
 page.structure?.barcodes; // [{ payload: 'RCPT-…', symbology: 'qr', frame }]
@@ -221,53 +233,53 @@ page.structure?.detectedData; // [{ type: 'money', text: '£7.30', value: '7.30'
 
 ### Options
 
-| Property               | Type          | Default                             | Description                                                                                                                    |
-| ---------------------- | ------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `includeText`          | `boolean`     | scan `false`, process `true`        | Run OCR and return `text` / `blocks`.                                                                                          |
-| `textVersion`          | `1 \| 2`      | `2`                                 | OCR engine version (1 = raw, 2 = layout-preserving).                                                                           |
-| `filter`               | `FilterType`  | `color`                             | `color`, `grayscale`, `monochrome`, `denoise`, `sharpen`, `ocrOptimized`.                                                      |
-| `quality`              | `number`      | `1.0`                               | JPEG quality (0.1–1.0).                                                                                                        |
-| `format`               | `FormatType`  | `jpg`                               | Output file format (`jpg` or `png`).                                                                                           |
-| `includeBase64`        | `boolean`     | `false`                             | Also return the output file as base64.                                                                                         |
-| `includeStructure`     | `boolean`     | `false`                             | iOS 26+: add `structure` (tables, lists, barcodes, detected data).                                                             |
-| `recognitionLanguages` | `string[]`    | automatic                           | iOS: BCP 47 languages in priority order (e.g. `['de-DE', 'en-US']`). Android's bundled model reads all Latin-script languages. |
-| `customWords`          | `string[]`    | —                                   | iOS: words to prefer (shop names, product codes). Applied by Vision only with language correction on.                          |
-| `languageCorrection`   | `boolean`     | V1 on, V2 off                       | iOS: override Vision's language correction.                                                                                    |
-| `maxPageCount`         | `number`      | scan `0` (unlimited), process `100` | Scan: max pages (Android passes it to ML Kit; iOS keeps the first N). Process: max pages per PDF.                              |
-| `scannerMode`          | `ScannerMode` | `FULL`                              | Scan, Android only: `FULL`, `BASE_WITH_FILTER`, `BASE`.                                                                        |
-| `galleryImportAllowed` | `boolean`     | `true`                              | Scan, Android only: offer gallery import inside the scanner.                                                                   |
-| `images`               | `string[]`    | **required**                        | Process only: sources, see the table above.                                                                                    |
+| Property               | Type          | Default                      | Description                                                                                                                                     |
+| ---------------------- | ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `includeText`          | `boolean`     | scan `false`, process `true` | Run OCR and return `text` / `blocks`.                                                                                                           |
+| `textVersion`          | `1 \| 2`      | `2`                          | OCR engine version (1 = raw, 2 = layout-preserving).                                                                                            |
+| `filter`               | `FilterType`  | `color`                      | `color`, `grayscale`, `monochrome`, `denoise`, `sharpen`, `ocrOptimized`.                                                                       |
+| `quality`              | `number`      | `1.0`                        | JPEG quality, 0.1–1.0 (lower values are raised to 0.1).                                                                                         |
+| `format`               | `FormatType`  | `jpg`                        | Output file format (`jpg` or `png`).                                                                                                            |
+| `includeBase64`        | `boolean`     | `false`                      | Also return the output file as base64.                                                                                                          |
+| `includeStructure`     | `boolean`     | `false`                      | iOS 26+: add `structure` (tables, lists, barcodes, detected data).                                                                              |
+| `recognitionLanguages` | `string[]`    | automatic                    | iOS: BCP 47 languages in priority order (e.g. `['de-DE', 'en-US']`). Android's bundled model reads all Latin-script languages.                  |
+| `customWords`          | `string[]`    | —                            | iOS: words to prefer (shop names, product codes). Applied by Vision only with language correction on.                                           |
+| `languageCorrection`   | `boolean`     | V1 on, V2 off                | iOS: override Vision's language correction.                                                                                                     |
+| `maxPageCount`         | `number`      | `0` (all)                    | 1–100; `0` or absent = all (up to 100). Scan: pages kept (Android passes it to ML Kit; iOS keeps the first N). Process: pages rendered per PDF. |
+| `scannerMode`          | `ScannerMode` | `FULL`                       | Scan, Android only: `FULL`, `BASE_WITH_FILTER`, `BASE`.                                                                                         |
+| `galleryImportAllowed` | `boolean`     | `true`                       | Scan, Android only: offer gallery import inside the scanner.                                                                                    |
+| `images`               | `string[]`    | **required**                 | Process only: sources, see the table above.                                                                                                     |
 
 ### Errors
 
 Rejections carry `error.code` from `ScannerErrorCode`, the same on iOS and Android:
 
-| Code                  | When                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| `CANCELED`            | The user closed the scanner. Use `isCancelError(e)`.                                  |
-| `NOT_SUPPORTED`       | No document camera (e.g. iOS Simulator) or the device is below ML Kit's requirements. |
-| `CONFIGURATION_ERROR` | Invalid options, e.g. an empty `images` array.                                        |
-| `INVALID_SOURCE`      | A source could not be read; the message names its index.                              |
-| `OPERATION_FAILED`    | Anything else, including starting a scan while one is open.                           |
+| Code                  | When                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------- |
+| `CANCELED`            | The user closed the scanner. Use `isCancelError(e)`.                                              |
+| `NOT_SUPPORTED`       | No document camera (e.g. iOS Simulator) or the device is below ML Kit's requirements.             |
+| `CONFIGURATION_ERROR` | Invalid options, e.g. an empty `images` array or an unsupported iOS `recognitionLanguages` entry. |
+| `INVALID_SOURCE`      | A source could not be read; the message names its index.                                          |
+| `OPERATION_FAILED`    | Anything else: the OCR engine failed, a file could not be written, or a scan is already open.     |
 
 ## Result Types
 
 ### `ScanResult`
 
-| Property      | Type                | Description                                                            |
-| :------------ | :------------------ | :--------------------------------------------------------------------- |
-| `uri`         | `string`            | Local `file://` URI of the processed page image (app cache directory). |
-| `mimeType`    | `string`            | `image/jpeg` or `image/png`.                                           |
-| `size`        | `number`            | Size of the file at `uri`, in bytes.                                   |
-| `width`       | `number`            | Image width in pixels.                                                 |
-| `height`      | `number`            | Image height in pixels.                                                |
-| `sourceIndex` | `number`            | Index in `images` (process) or page number (scan).                     |
-| `pageIndex`   | `number`            | Page within the source: the PDF page, otherwise `0`.                   |
-| `text`        | `string`            | Full extracted text. V2 preserves the visual layout.                   |
-| `blocks`      | `TextBlock[]`       | Text blocks in top-to-bottom order.                                    |
-| `structure`   | `DocumentStructure` | iOS 26+ with `includeStructure`.                                       |
-| `base64`      | `string`            | With `includeBase64`.                                                  |
-| `metadata`    | `ScanMetadata`      | Platform, engine, filter and version used. Always present.             |
+| Property      | Type                | Description                                                              |
+| :------------ | :------------------ | :----------------------------------------------------------------------- |
+| `uri`         | `string`            | Local `file://` URI of the processed page image. Your app owns the file. |
+| `mimeType`    | `string`            | `image/jpeg` or `image/png`.                                             |
+| `size`        | `number`            | Size of the file at `uri`, in bytes.                                     |
+| `width`       | `number`            | Image width in pixels.                                                   |
+| `height`      | `number`            | Image height in pixels.                                                  |
+| `sourceIndex` | `number`            | Index in `images` (process) or page number (scan).                       |
+| `pageIndex`   | `number`            | Page within the source: the PDF page, otherwise `0`.                     |
+| `text`        | `string`            | Full extracted text. V2 preserves the visual layout.                     |
+| `blocks`      | `TextBlock[]`       | Text blocks in top-to-bottom order.                                      |
+| `structure`   | `DocumentStructure` | iOS 26+ with `includeStructure`.                                         |
+| `base64`      | `string`            | With `includeBase64`.                                                    |
+| `metadata`    | `ScanMetadata`      | Platform, engine, filter and version used.                               |
 
 ### `TextBlock`
 
@@ -367,7 +379,7 @@ On iOS 26 and later, `textVersion: 2` uses `RecognizeDocumentsRequest` — Apple
 import { reconstructText } from '@hoshomoh/react-native-document-scanner';
 
 const [page] = await scanDocuments({ includeText: true });
-console.log(reconstructText(page, { lineWidth: 48 }));
+if (page) console.log(reconstructText(page, { lineWidth: 48 }));
 ```
 
 | Option              | Type     | Default    | Description                                                                  |
@@ -396,8 +408,9 @@ console.log(reconstructText(page, { lineWidth: 48 }));
 ## Technical Safeguards
 
 - **Non-blocking**: image processing and OCR run on Swift Concurrency tasks or Kotlin coroutines; the UI thread is never blocked.
-- **Bounded memory**: pages are processed one at a time; PDF pages are rendered lazily; large Android photos are downsampled.
-- **Upright images**: EXIF orientation is applied before filters and OCR on both platforms.
+- **Bounded memory**: sources are validated up front but decoded one page at a time; PDF pages render lazily; photos above 24 MP and PDF pages above 16 MP are scaled down. On iOS the heavy work runs on one serial queue, outside Swift's cooperative thread pool.
+- **Upright images**: EXIF orientation (all eight, including mirrored) is applied before filters and OCR on both platforms.
+- **Errors are never hidden**: an OCR engine failure rejects with `OPERATION_FAILED` instead of returning empty text.
 - **Coordinate parity**: Vision's bottom-left origin is converted to top-left (`y = 1 - originY - height`), so overlays work identically on both platforms.
 - **Independent calls**: concurrent `processDocuments` calls each settle their own promise; a second `scanDocuments` while the scanner is open rejects with `OPERATION_FAILED`.
 
@@ -409,7 +422,7 @@ console.log(reconstructText(page, { lineWidth: 48 }));
 - **On-device integration suite** (`example/src/integration`): runs against the real native module in a release build of the example app — OCR, EXIF rotation, PDFs, data URIs, file details, filters, error codes, concurrency and iOS 26 structure, with `parseReceipt` on Hermes. The Android build has no network permissions.
 
   ```sh
-  scripts/integration/run-ios.sh "iPhone 17" com.apple.CoreSimulator.SimRuntime.iOS-18-4
+  scripts/integration/run-ios.sh "iPhone 16" iOS-18-4  # device type, runtime (fragment)
   scripts/integration/run-android.sh            # needs a running emulator
   scripts/integration/check-android-apk.sh      # permissions + 16 KB alignment
   ```
@@ -421,7 +434,7 @@ console.log(reconstructText(page, { lineWidth: 48 }));
 ## Requirements
 
 - React Native 0.84+ with the New Architecture (tested on 0.88)
-- iOS 16.0+, built with the iOS 26 SDK or newer (document structure needs iOS 26 at runtime)
+- iOS 16.0+, built with Xcode 26 or newer (iOS 26 SDK; document structure needs iOS 26 at runtime)
 - Android API 24+, `compileSdk` 36
 
 ## License

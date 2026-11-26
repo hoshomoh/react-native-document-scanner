@@ -11,26 +11,25 @@ import {
   Switch,
   TextInput,
   Modal,
-  Linking,
-  Platform,
-  Settings,
 } from 'react-native';
 import {
   scanDocuments,
   processDocuments,
-  parseReceipt,
   isCancelError,
   Filter,
   Format,
   type ScanResult,
   type ScanMetadata,
-  type ScanOptions,
-  type ProcessOptions,
-  type FilterType,
-  type FormatType,
 } from '@hoshomoh/react-native-document-scanner';
 import { IntegrationScreen } from './integration/IntegrationScreen';
-import type { TestContext } from './integration/runner';
+import { useIntegrationLaunch } from './integration/launch';
+import {
+  DEFAULT_SETTINGS,
+  buildProcessOptions,
+  buildScanOptions,
+  useDemoSettings,
+} from './demoOptions';
+import { receiptRows } from './receiptRows';
 
 /* Helper Components */
 const OptionRow = ({
@@ -113,105 +112,45 @@ const MetadataCard = ({ metadata }: { metadata: ScanMetadata }) => (
 
 /* Receipt fields read by parseReceipt (pure JS, runs on the device). */
 const ReceiptCard = ({ result }: { result: ScanResult }) => {
-  const receipt = parseReceipt(result);
-  const rows: [string, string | undefined][] = [
-    ['Merchant', receipt.merchant?.value],
-    ['Total', receipt.total?.value],
-    ['Currency', receipt.currency?.value],
-    ['Date', receipt.date?.value],
-    ['Time', receipt.time?.value],
-  ];
+  const rows = receiptRows(result);
   return (
     <View style={styles.metadataCard}>
       <Text style={styles.metadataCardTitle}>Receipt (parseReceipt)</Text>
-      {rows.map(([key, value], i) => (
+      {rows.map(({ label, value }, i) => (
         <View
-          key={key}
+          key={label}
           style={[
             styles.metadataRow,
             i === rows.length - 1 && styles.metadataRowLast,
           ]}
         >
-          <Text style={styles.metadataKey}>{key}</Text>
-          <Text style={styles.metadataValue}>{value ?? '—'}</Text>
+          <Text style={styles.metadataKey}>{label}</Text>
+          <Text style={styles.metadataValue}>{value}</Text>
         </View>
       ))}
     </View>
   );
 };
 
-/** Parses `docscannerexample://integration?simulator=1` into a test context. */
-function integrationContext(
-  url: string | null | undefined
-): TestContext | null {
-  if (!url || !url.startsWith('docscannerexample://integration')) {
-    return null;
-  }
-  return { simulator: /[?&]simulator=1\b/.test(url) };
-}
-
+/** Shows the integration suite when the app was launched for it, otherwise the demo. */
 export default function App() {
-  const [testContext, setTestContext] = React.useState<TestContext | null>(
-    null
-  );
-
-  React.useEffect(() => {
-    // iOS CI: `simctl launch … -dsitIntegration simulator` (a launch argument avoids
-    // the "Open in app?" prompt that `simctl openurl` shows).
-    if (Platform.OS === 'ios' && Settings.get('dsitIntegration')) {
-      setTestContext({
-        simulator: Settings.get('dsitIntegration') === 'simulator',
-      });
-      return;
-    }
-    Linking.getInitialURL().then((url) => {
-      const ctx = integrationContext(url);
-      if (ctx) {
-        setTestContext(ctx);
-      }
-    });
-    const sub = Linking.addEventListener('url', ({ url }) => {
-      const ctx = integrationContext(url);
-      if (ctx) {
-        setTestContext(ctx);
-      }
-    });
-    return () => sub.remove();
-  }, []);
+  const [testContext, startTests] = useIntegrationLaunch();
 
   if (testContext) {
     return <IntegrationScreen context={testContext} />;
   }
-  return <DemoApp onRunTests={() => setTestContext({ simulator: false })} />;
+  return <DemoApp onRunTests={() => startTests({ simulator: false })} />;
 }
 
 function DemoApp({ onRunTests }: { onRunTests: () => void }) {
   const [results, setResults] = React.useState<ScanResult[]>([]);
   const [isSettingsVisible, setIsSettingsVisible] = React.useState(false);
 
-  /* Options State */
-  const [maxPageCount, setMaxPageCount] = React.useState('5');
-  const [quality, setQuality] = React.useState('0.8');
-  const [format, setFormat] = React.useState<FormatType>(Format.JPG);
-  const [filter, setFilter] = React.useState<FilterType>(Filter.COLOR);
-  const [includeBase64, setIncludeBase64] = React.useState(false);
-  const [includeText, setIncludeText] = React.useState(true);
-  const [textVersion, setTextVersion] = React.useState('2');
+  const { settings, set } = useDemoSettings();
 
   const handleScan = async () => {
-    const options: ScanOptions = {
-      maxPageCount: parseInt(maxPageCount, 10) || 5,
-      quality: parseFloat(quality) || 0.8,
-      format,
-      filter,
-      includeBase64,
-      includeText,
-      textVersion: parseInt(textVersion, 10),
-    };
-
     try {
-      const scannedResults = await scanDocuments(options);
-      setResults(scannedResults);
+      setResults(await scanDocuments(buildScanOptions(settings)));
     } catch (e: unknown) {
       if (isCancelError(e)) {
         return; // the user closed the scanner — not an error
@@ -243,20 +182,9 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
   };
 
   const processImages = async (uris: string[]) => {
-    const options: ProcessOptions = {
-      images: uris,
-      quality: parseFloat(quality) || 0.8,
-      format,
-      filter,
-      includeBase64,
-      includeText,
-      textVersion: parseInt(textVersion, 10),
-    };
-
     try {
-      const processedResults = await processDocuments(options);
-      setResults(processedResults);
-    } catch (e: any) {
+      setResults(await processDocuments(buildProcessOptions(settings, uris)));
+    } catch (e: unknown) {
       console.error('Processing failed:', e);
     }
   };
@@ -310,20 +238,20 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
               <OptionRow label="Max Pages">
                 <TextInput
                   style={styles.textInput}
-                  value={maxPageCount}
-                  onChangeText={setMaxPageCount}
+                  value={settings.maxPageCount}
+                  onChangeText={set('maxPageCount')}
                   keyboardType="number-pad"
-                  placeholder="5"
+                  placeholder={DEFAULT_SETTINGS.maxPageCount}
                 />
               </OptionRow>
 
               <OptionRow label="Quality">
                 <TextInput
                   style={styles.textInput}
-                  value={quality}
-                  onChangeText={setQuality}
+                  value={settings.quality}
+                  onChangeText={set('quality')}
                   keyboardType="decimal-pad"
-                  placeholder="0.8"
+                  placeholder={DEFAULT_SETTINGS.quality}
                 />
               </OptionRow>
 
@@ -331,8 +259,8 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
                 <Text style={styles.radioSectionTitle}>Format</Text>
                 <SwitchGroup
                   options={[Format.JPG, Format.PNG]}
-                  selected={format}
-                  onSelect={setFormat}
+                  selected={settings.format}
+                  onSelect={set('format')}
                   labels={{
                     [Format.JPG]: 'JPEG (Smaller)',
                     [Format.PNG]: 'PNG (Lossless)',
@@ -351,8 +279,8 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
                     Filter.SHARPEN,
                     Filter.OCR_OPTIMIZED,
                   ]}
-                  selected={filter}
-                  onSelect={setFilter}
+                  selected={settings.filter}
+                  onSelect={set('filter')}
                   labels={{
                     [Filter.COLOR]: 'Color (Original)',
                     [Filter.GRAYSCALE]: 'Grayscale',
@@ -366,21 +294,24 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
 
               <OptionRow label="Include Base64">
                 <Switch
-                  value={includeBase64}
-                  onValueChange={setIncludeBase64}
+                  value={settings.includeBase64}
+                  onValueChange={set('includeBase64')}
                 />
               </OptionRow>
 
               <OptionRow label="Include Text (OCR)">
-                <Switch value={includeText} onValueChange={setIncludeText} />
+                <Switch
+                  value={settings.includeText}
+                  onValueChange={set('includeText')}
+                />
               </OptionRow>
 
               <View style={styles.radioSection}>
                 <Text style={styles.radioSectionTitle}>OCR Version</Text>
                 <SwitchGroup
                   options={['1', '2']}
-                  selected={textVersion}
-                  onSelect={setTextVersion}
+                  selected={settings.textVersion}
+                  onSelect={set('textVersion')}
                   labels={{
                     '1': 'V1 (Raw)',
                     '2': 'V2 (Heuristic)',

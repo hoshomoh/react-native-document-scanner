@@ -9,10 +9,13 @@
  *   [DSIT] FAIL <name> (<ms>ms): <message>
  *   [DSIT] SKIP <name>: <reason>
  *   [DSIT] DONE passed=<n> failed=<n> skipped=<n>
+ *
+ * DONE is always logged, even if the runner itself breaks, so CI never waits
+ * for its full timeout because of a harness bug.
  */
 
 export interface TestContext {
-  /** True when running on the iOS Simulator / Android emulator (set by the deep link). */
+  /** True when running on the iOS Simulator / Android emulator (set by the launcher). */
   simulator: boolean;
 }
 
@@ -21,6 +24,11 @@ export interface TestCase {
   run: (ctx: TestContext) => Promise<void>;
   /** Return a reason to skip on this device, or undefined to run. */
   skip?: (ctx: TestContext) => string | undefined;
+  /**
+   * The test leaves the app in a state later tests cannot run in (e.g. the
+   * scanner UI stays open). Terminal tests always run after all others.
+   */
+  terminal?: boolean;
 }
 
 export type TestStatus = 'pass' | 'fail' | 'skip';
@@ -36,6 +44,13 @@ export class AssertionError extends Error {}
 
 /** Per-test limit; generous because the first OCR call loads models. */
 const TEST_TIMEOUT_MS = 90_000;
+
+/** logcat truncates long lines, so failure messages are cut to this length. */
+const MAX_LOGGED_MESSAGE = 900;
+
+/* ------------------------------------------------------------------------- */
+/* Assertions                                                                */
+/* ------------------------------------------------------------------------- */
 
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -71,7 +86,7 @@ export function assertContains(
   }
 }
 
-/** Asserts that `promise` rejects with the given error code. */
+/** Asserts that `promise` rejects with the given error code (and message fragment). */
 export async function assertRejects(
   promise: Promise<unknown>,
   code: string,
@@ -93,73 +108,132 @@ export async function assertRejects(
   throw new AssertionError(`expected rejection with ${code}, but it resolved`);
 }
 
+/* ------------------------------------------------------------------------- */
+/* Outcome helpers (used by the runner and the results screen)               */
+/* ------------------------------------------------------------------------- */
+
+export function countOutcomes(outcomes: TestOutcome[]) {
+  const count = (status: TestStatus) =>
+    outcomes.filter((o) => o.status === status).length;
+  return {
+    passed: count('pass'),
+    failed: count('fail'),
+    skipped: count('skip'),
+  };
+}
+
+/** One-line summary for the results screen. */
+export function statusLabel(
+  outcomes: TestOutcome[],
+  done: boolean,
+  total: number
+): string {
+  if (!done) {
+    return `Running ${Math.min(outcomes.length + 1, total)} / ${total}…`;
+  }
+  const { passed, failed } = countOutcomes(outcomes);
+  return failed === 0
+    ? `All ${passed} tests passed`
+    : `${failed} failed, ${passed} passed`;
+}
+
+/** Non-terminal tests first (in declared order), then terminal ones. */
+export function orderTests(tests: TestCase[]): TestCase[] {
+  return [
+    ...tests.filter((t) => !t.terminal),
+    ...tests.filter((t) => t.terminal),
+  ];
+}
+
+/* ------------------------------------------------------------------------- */
+/* Running                                                                   */
+/* ------------------------------------------------------------------------- */
+
 function log(line: string) {
   // console.log reaches os_log (iOS) and logcat tag ReactNativeJS (Android) in release builds.
   console.log(`[DSIT] ${line}`);
 }
 
-export async function runTests(
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Rejects after TEST_TIMEOUT_MS so a hung native call fails its test instead of stalling the suite. */
+async function withTimeout(work: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new AssertionError(`timed out after ${TEST_TIMEOUT_MS / 1000}s`)
+        ),
+      TEST_TIMEOUT_MS
+    );
+  });
+  try {
+    await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runOne(test: TestCase, ctx: TestContext): Promise<TestOutcome> {
+  const started = Date.now();
+  try {
+    const skipReason = test.skip?.(ctx);
+    if (skipReason) {
+      log(`SKIP ${test.name}: ${skipReason}`);
+      return { name: test.name, status: 'skip', ms: 0, message: skipReason };
+    }
+    await withTimeout(test.run(ctx));
+    const ms = Date.now() - started;
+    log(`PASS ${test.name} (${ms}ms)`);
+    return { name: test.name, status: 'pass', ms };
+  } catch (e) {
+    const ms = Date.now() - started;
+    const message = errorMessage(e);
+    log(`FAIL ${test.name} (${ms}ms): ${message.slice(0, MAX_LOGGED_MESSAGE)}`);
+    return { name: test.name, status: 'fail', ms, message };
+  }
+}
+
+async function runAll(
   tests: TestCase[],
   ctx: TestContext,
   onProgress?: (outcome: TestOutcome) => void
 ): Promise<TestOutcome[]> {
   const outcomes: TestOutcome[] = [];
-  log(`START total=${tests.length}`);
-
-  for (const test of tests) {
-    const skipReason = test.skip?.(ctx);
-    if (skipReason) {
-      const outcome: TestOutcome = {
-        name: test.name,
-        status: 'skip',
-        ms: 0,
-        message: skipReason,
-      };
-      log(`SKIP ${test.name}: ${skipReason}`);
+  try {
+    const ordered = orderTests(tests);
+    log(`START total=${ordered.length}`);
+    for (const test of ordered) {
+      const outcome = await runOne(test, ctx);
       outcomes.push(outcome);
       onProgress?.(outcome);
-      continue;
     }
-
-    const started = Date.now();
-    let outcome: TestOutcome;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      // A hung native call must fail its test, not stall the whole suite.
-      await Promise.race([
-        test.run(ctx),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () =>
-              reject(
-                new AssertionError(`timed out after ${TEST_TIMEOUT_MS / 1000}s`)
-              ),
-            TEST_TIMEOUT_MS
-          );
-        }),
-      ]);
-      outcome = { name: test.name, status: 'pass', ms: Date.now() - started };
-      log(`PASS ${test.name} (${outcome.ms}ms)`);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      outcome = {
-        name: test.name,
-        status: 'fail',
-        ms: Date.now() - started,
-        message,
-      };
-      // Keep each log line short: logcat truncates long messages.
-      log(`FAIL ${test.name} (${outcome.ms}ms): ${message.slice(0, 900)}`);
-    }
-    clearTimeout(timer);
-    outcomes.push(outcome);
-    onProgress?.(outcome);
+  } catch (e) {
+    // A bug in the runner or a progress callback: report it as a failure.
+    const message = errorMessage(e);
+    log(`FAIL runner: ${message.slice(0, MAX_LOGGED_MESSAGE)}`);
+    outcomes.push({ name: 'runner', status: 'fail', ms: 0, message });
   }
-
-  const count = (s: TestStatus) =>
-    outcomes.filter((o) => o.status === s).length;
-  log(
-    `DONE passed=${count('pass')} failed=${count('fail')} skipped=${count('skip')}`
-  );
+  const { passed, failed, skipped } = countOutcomes(outcomes);
+  log(`DONE passed=${passed} failed=${failed} skipped=${skipped}`);
   return outcomes;
+}
+
+let activeRun: Promise<TestOutcome[]> | null = null;
+
+/**
+ * Runs the suite once per app launch. A second call (e.g. another deep link
+ * while the suite runs) returns the same run instead of starting a parallel
+ * one whose log lines would interleave with the first.
+ */
+export function runTestsOnce(
+  tests: TestCase[],
+  ctx: TestContext,
+  onProgress?: (outcome: TestOutcome) => void
+): Promise<TestOutcome[]> {
+  activeRun ??= runAll(tests, ctx, onProgress);
+  return activeRun;
 }

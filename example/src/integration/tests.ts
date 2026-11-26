@@ -10,10 +10,15 @@ import {
   OcrEngine,
   ScannerErrorCode,
   DetectedDataType,
+  type FilterType,
   type ScanResult,
 } from '@hoshomoh/react-native-document-scanner';
 import { fixtureUri } from './fixtures';
-import { TINY_PNG_DATA_URI } from './fixtures/data-uri';
+import {
+  TINY_JPEG_BASE64,
+  TINY_PDF_DATA_URI,
+  TINY_PNG_DATA_URI,
+} from './fixtures/data-uri';
 import {
   assert,
   assertContains,
@@ -23,6 +28,19 @@ import {
 } from './runner';
 
 /* Expected values below are exactly what scripts/integration/generate-fixtures.swift draws. */
+
+/** Receipt fixtures are drawn 1000 × 1500 px (`receiptWidth` in the generator). */
+const RECEIPT_WIDTH = 1000;
+const RECEIPT_HEIGHT = 1500;
+
+/** The invoice PDF is A4 (595 × 842 pt), rendered at 300 dpi → about 2479 × 3508 px. */
+const A4_PAGE_WIDTH = 2479;
+const A4_PAGE_HEIGHT = 3508;
+/** Rounding differs by a pixel between platforms. */
+const PIXEL_TOLERANCE = 2;
+
+/** Message both platforms use when refusing remote sources. */
+const LOCAL_ONLY_MESSAGE = 'only local sources are read';
 
 const isIOS = Platform.OS === 'ios';
 const iosMajor = isIOS ? parseInt(String(Platform.Version), 10) : 0;
@@ -41,6 +59,9 @@ const expectedV1Engine = isIOS
 const onlyIOS26 = () =>
   hasDocumentRequest ? undefined : 'needs iOS 26+ (RecognizeDocumentsRequest)';
 const onlyIOS = () => (isIOS ? undefined : 'iOS only');
+
+/** If scanDocuments() has not settled after this long, the scanner UI is open. */
+const SCANNER_OPEN_GRACE_MS = 2000;
 
 function single(results: ScanResult[]): ScanResult {
   assertEqual(results.length, 1, 'result count');
@@ -115,8 +136,16 @@ function assertUsReceipt(r: ScanResult) {
   });
 }
 
-/** URI from the first test, reused to check that output files can be fed back in. */
-let firstOutputUri: string | undefined;
+function assertNear(
+  actual: number | undefined,
+  expected: number,
+  what: string
+) {
+  assert(
+    actual !== undefined && Math.abs(actual - expected) <= PIXEL_TOLERANCE,
+    `${what}: expected ≈ ${expected}, got ${actual}`
+  );
+}
 
 export const TESTS: TestCase[] = [
   {
@@ -126,8 +155,8 @@ export const TESTS: TestCase[] = [
         await processDocuments({ images: [fixtureUri('receiptUs')] })
       );
       assertFileDetails(r, 'image/jpeg', 'jpg');
-      assertEqual(r.width, 1000, 'width');
-      assertEqual(r.height, 1500, 'height');
+      assertEqual(r.width, RECEIPT_WIDTH, 'width');
+      assertEqual(r.height, RECEIPT_HEIGHT, 'height');
       assertEqual(r.sourceIndex, 0, 'sourceIndex');
       assertEqual(r.pageIndex, 0, 'pageIndex');
       assertEqual(r.metadata?.platform, Platform.OS, 'metadata.platform');
@@ -140,7 +169,6 @@ export const TESTS: TestCase[] = [
       assertBlocks(r, true);
       assertUsReceipt(r);
       assertEqual(r.structure, undefined, 'structure (not requested)');
-      firstOutputUri = r.uri;
     },
   },
   {
@@ -150,8 +178,8 @@ export const TESTS: TestCase[] = [
         await processDocuments({ images: [fixtureUri('receiptUsExifRotated')] })
       );
       // Stored pixels are 1500x1000 with orientation 6; upright output is 1000x1500.
-      assertEqual(r.width, 1000, 'width');
-      assertEqual(r.height, 1500, 'height');
+      assertEqual(r.width, RECEIPT_WIDTH, 'width');
+      assertEqual(r.height, RECEIPT_HEIGHT, 'height');
       assertUsReceipt(r);
     },
   },
@@ -186,12 +214,8 @@ export const TESTS: TestCase[] = [
         assertFileDetails(r, 'image/jpeg', 'jpg');
         assertEqual(r.sourceIndex, 0, `page ${i} sourceIndex`);
         assertEqual(r.pageIndex, i, `page ${i} pageIndex`);
-        // A4 rendered with a 2480px long side.
-        assertEqual(r.height, 2480, `page ${i} height`);
-        assert(
-          Math.abs(r.width! - 1753) <= 2,
-          `page ${i} width ≈ 1753, got ${r.width}`
-        );
+        assertNear(r.width, A4_PAGE_WIDTH, `page ${i} width`);
+        assertNear(r.height, A4_PAGE_HEIGHT, `page ${i} height`);
       });
       assertContains(results[0]!.text, 'INV-2026-0042', 'page 1 text');
       assertContains(results[0]!.text, 'Toner', 'page 1 text');
@@ -213,6 +237,17 @@ export const TESTS: TestCase[] = [
         includeText: false,
       });
       assertEqual(results.length, 1, 'page count');
+    },
+  },
+  {
+    name: 'pdf: maxPageCount 0 renders every page',
+    run: async () => {
+      const results = await processDocuments({
+        images: [fixtureUri('invoicePdf')],
+        maxPageCount: 0,
+        includeText: false,
+      });
+      assertEqual(results.length, 2, 'page count');
     },
   },
   {
@@ -241,10 +276,36 @@ export const TESTS: TestCase[] = [
     },
   },
   {
+    name: 'source: raw base64 JPEG (starts with "/9j/", not a path)',
+    run: async () => {
+      const r = single(await processDocuments({ images: [TINY_JPEG_BASE64] }));
+      // The bytes decoded as the 700×200 fixture image (not treated as a path)…
+      assertEqual(r.width, 700, 'width');
+      assertEqual(r.height, 200, 'height');
+      assertEqual(r.mimeType, 'image/jpeg', 'mimeType');
+      // …and were read. Only the unambiguous words: small JPEGs can read "OK" as "0K".
+      assertContains(r.text, 'RAW BASE64', 'text');
+    },
+  },
+  {
+    name: 'source: PDF data URI',
+    run: async () => {
+      const r = single(await processDocuments({ images: [TINY_PDF_DATA_URI] }));
+      assertEqual(r.pageIndex, 0, 'pageIndex');
+      assertContains(r.text, 'PDF DATA OK', 'text');
+    },
+  },
+  {
     name: 'source: output file:// URI can be processed again',
     run: async () => {
-      assert(firstOutputUri, 'first test must have produced an output uri');
-      const r = single(await processDocuments({ images: [firstOutputUri!] }));
+      const first = single(
+        await processDocuments({
+          images: [fixtureUri('receiptUs')],
+          includeText: false,
+        })
+      );
+      assert(first.uri, 'first pass should produce an output uri');
+      const r = single(await processDocuments({ images: [first.uri!] }));
       assertContains(r.text, 'GREENLEAF MARKET', 'text');
     },
   },
@@ -282,16 +343,27 @@ export const TESTS: TestCase[] = [
     },
   },
   {
-    name: 'options: ocrOptimized filter',
+    name: 'options: ocrOptimized filter changes the image and keeps it readable',
     run: async () => {
-      const r = single(
-        await processDocuments({
+      const withFilter = (filter: FilterType) =>
+        processDocuments({
           images: [fixtureUri('receiptUs')],
-          filter: Filter.OCR_OPTIMIZED,
-        })
+          filter,
+          format: Format.PNG,
+          includeBase64: true,
+        }).then(single);
+      const original = await withFilter(Filter.COLOR);
+      const filtered = await withFilter(Filter.OCR_OPTIMIZED);
+      assertEqual(
+        filtered.metadata?.filter,
+        Filter.OCR_OPTIMIZED,
+        'metadata.filter'
       );
-      assertEqual(r.metadata?.filter, Filter.OCR_OPTIMIZED, 'metadata.filter');
-      assertContains(r.text, 'TOTAL', 'text');
+      assert(
+        original.base64 !== filtered.base64,
+        'filtered output should differ from the unfiltered image'
+      );
+      assertContains(filtered.text, 'TOTAL', 'filtered text');
     },
   },
   {
@@ -437,7 +509,8 @@ export const TESTS: TestCase[] = [
     run: async () => {
       await assertRejects(
         processDocuments({ images: ['https://example.com/receipt.jpg'] }),
-        ScannerErrorCode.INVALID_SOURCE
+        ScannerErrorCode.INVALID_SOURCE,
+        LOCAL_ONLY_MESSAGE
       );
     },
   },
@@ -455,6 +528,25 @@ export const TESTS: TestCase[] = [
     },
   },
   {
+    name: 'errors: data URI that is not base64 → INVALID_SOURCE',
+    run: async () => {
+      await assertRejects(
+        processDocuments({ images: ['data:image/png,not-base64-data'] }),
+        ScannerErrorCode.INVALID_SOURCE
+      );
+    },
+  },
+  {
+    name: 'errors: options without images → CONFIGURATION_ERROR',
+    run: async () => {
+      await assertRejects(
+        // Deliberately invalid: JS callers without types can send this.
+        processDocuments({} as Parameters<typeof processDocuments>[0]),
+        ScannerErrorCode.CONFIGURATION_ERROR
+      );
+    },
+  },
+  {
     name: 'errors: empty images → CONFIGURATION_ERROR',
     run: async () => {
       await assertRejects(
@@ -463,10 +555,11 @@ export const TESTS: TestCase[] = [
       );
     },
   },
-  // Must stay last: on simulators where VisionKit's camera is supported (iOS 27+),
-  // the scanner UI stays open afterwards.
   {
     name: 'scan: scanDocuments() without options is safe; a second scan is refused',
+    // On simulators where VisionKit's camera is supported (iOS 27+), the scanner
+    // UI stays open afterwards, so the runner schedules this after every other test.
+    terminal: true,
     skip: (ctx) =>
       isIOS && ctx.simulator
         ? undefined
@@ -481,10 +574,14 @@ export const TESTS: TestCase[] = [
         () => 'resolved' as const,
         (e: unknown) => e
       );
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const firstSettled = await Promise.race([
         first,
-        new Promise<'open'>((r) => setTimeout(() => r('open'), 2000)),
+        new Promise<'open'>((resolve) => {
+          timer = setTimeout(() => resolve('open'), SCANNER_OPEN_GRACE_MS);
+        }),
       ]);
+      clearTimeout(timer);
 
       if (firstSettled === 'open') {
         // The scanner UI is showing: the concurrent call must be refused.

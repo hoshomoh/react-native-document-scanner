@@ -10,215 +10,250 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
- * A validated input to processDocuments. Pages are produced lazily by [renderPage]
- * so a long PDF never has more than one page bitmap in memory at a time.
+ * A validated input to processDocuments. Nothing is decoded until [renderPage]
+ * is called, so only one page bitmap needs to be in memory at a time.
  */
 sealed class LoadedSource : AutoCloseable {
     abstract val pageCount: Int
+
+    /** Decodes or renders one upright page. The caller owns (and should recycle) the bitmap. */
     abstract fun renderPage(pageIndex: Int): Bitmap
 
-    /** A single (EXIF-corrected) image. */
-    class Image(private val bitmap: Bitmap) : LoadedSource() {
+    /** An image file, decoded on demand with its EXIF orientation applied. */
+    class Image(private val file: SourceFile, private val width: Int, private val height: Int) : LoadedSource() {
         override val pageCount = 1
-        override fun renderPage(pageIndex: Int): Bitmap = bitmap
-        override fun close() {}
-    }
-
-    /** A PDF copied to a private temp file and opened with [PdfRenderer]. */
-    class Pdf(
-        private val file: File,
-        private val descriptor: ParcelFileDescriptor,
-        private val renderer: PdfRenderer,
-        maxPages: Int
-    ) : LoadedSource() {
-        override val pageCount = min(renderer.pageCount, maxPages)
 
         override fun renderPage(pageIndex: Int): Bitmap {
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(width, height) }
+            val decoded = BitmapFactory.decodeFile(file.file.path, options)
+                ?: throw IllegalStateException("Image could not be decoded")
+            return applyExifOrientation(decoded, readExifOrientation(file.file))
+        }
+
+        override fun close() = file.release()
+    }
+
+    /** A PDF opened with [PdfRenderer]; pages are rendered one at a time. */
+    class Pdf(private val file: SourceFile, private val renderer: PdfRenderer, maxPages: Int) : LoadedSource() {
+        override val pageCount = min(renderer.pageCount, maxPages)
+
+        override fun renderPage(pageIndex: Int): Bitmap =
             renderer.openPage(pageIndex).use { page ->
-                val scale = min(MAX_SCALE, TARGET_LONG_SIDE / max(page.width, page.height).toFloat())
-                val width = max(1, (page.width * scale).roundToInt())
-                val height = max(1, (page.height * scale).roundToInt())
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val scale = pdfRenderScale(page.width, page.height)
+                val bitmap = Bitmap.createBitmap(
+                    max(1, (page.width * scale).roundToInt()),
+                    max(1, (page.height * scale).roundToInt()),
+                    Bitmap.Config.ARGB_8888
+                )
                 // PDF pages are transparent by default; receipts expect paper-white.
                 bitmap.eraseColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                return bitmap
+                bitmap
             }
-        }
 
         override fun close() {
-            renderer.close()
-            descriptor.close()
-            file.delete()
+            // The renderer owns its file descriptor and closes it.
+            try { renderer.close() } finally { file.release() }
         }
     }
 
     companion object {
-        /** Longest side, in pixels, of a rendered PDF page (≈ A4 at 300 dpi). Matches iOS. */
-        private const val TARGET_LONG_SIDE = 2480f
-        private const val MAX_SCALE = 4f
+        /** Images are downsampled (by powers of two) until they fit this many pixels (~24 MP). */
+        const val MAX_IMAGE_PIXELS = 24_000_000L
+
+        /** PDF pages render at 300 dpi (PDF units are 1/72 inch)… */
+        const val PDF_RENDER_DPI_SCALE = 300f / 72f
+
+        /** …unless that exceeds this many pixels per page (~16 MP). */
+        const val MAX_PDF_PAGE_PIXELS = 16_000_000f
+
+        /** Smallest power-of-two sample size that brings width×height within [MAX_IMAGE_PIXELS]. */
+        fun sampleSizeFor(width: Int, height: Int): Int {
+            var sampleSize = 1
+            while ((width.toLong() / sampleSize) * (height.toLong() / sampleSize) > MAX_IMAGE_PIXELS) sampleSize *= 2
+            return sampleSize
+        }
+
+        /** Scale from PDF points to pixels: 300 dpi, capped by the per-page pixel budget. */
+        fun pdfRenderScale(pageWidthPoints: Int, pageHeightPoints: Int): Float {
+            val area = max(1, pageWidthPoints).toFloat() * max(1, pageHeightPoints).toFloat()
+            return min(PDF_RENDER_DPI_SCALE, sqrt(MAX_PDF_PAGE_PIXELS / area))
+        }
+
+        private fun readExifOrientation(file: File): Int =
+            try {
+                ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            } catch (e: Exception) {
+                Logger.warn("Could not read EXIF orientation; using the image as stored")
+                ExifInterface.ORIENTATION_NORMAL
+            }
+
+        /** Returns an upright bitmap for all eight EXIF orientations, recycling the original when copied. */
+        private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+                else -> return bitmap
+            }
+            val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (upright !== bitmap) bitmap.recycle()
+            return upright
+        }
+    }
+}
+
+/** A local file holding a source's bytes; [isTemporary] files are deleted on [release]. */
+class SourceFile(val file: File, private val isTemporary: Boolean) {
+    fun release() {
+        if (isTemporary) file.delete()
     }
 }
 
 /**
- * Opens processDocuments sources: content://, file://, android.resource:// URIs,
- * data: URIs and raw base64 — each either an image or a PDF (detected by content).
+ * Opens processDocuments sources — `file://` URIs and absolute paths, `content://`
+ * and `android.resource://` URIs, base64 data URIs and raw base64 — each either
+ * an image or a PDF (detected from its content).
+ *
+ * Every source is read exactly once: anything that is not already a local file
+ * is copied to a private temporary file, and all checks and decoding use that file.
  */
 class SourceLoader(private val context: Context) {
 
-    companion object {
-        /** Long-side cap for decoded images (keeps memory bounded on 48+ MP photos). */
-        private const val MAX_IMAGE_SIDE = 4096
-    }
-
     /**
-     * Validates and opens one source.
-     * @throws ScannerException with [ScannerError.InvalidSource] if it cannot be read.
+     * Validates one source without decoding it.
+     * @throws ScannerException with [ScannerError.InvalidSource] if it cannot be used.
      */
-    fun open(source: String, index: Int, maxPdfPages: Int): LoadedSource {
-        try {
-            val bytesOrUri = resolve(source, index)
-            val header = ByteArray(4)
-            val headerLength = openStream(bytesOrUri).use { readFully(it, header) }
+    fun open(source: String?, index: Int, maxPdfPages: Int): LoadedSource {
+        if (source == null) throw invalid(index, "Source is not a string")
 
-            if (headerLength == 4 && isPdf(header)) {
-                return openPdf(bytesOrUri, index, maxPdfPages)
-            }
-
-            val bitmap = decodeImage(bytesOrUri)
-                ?: throw ScannerException(ScannerError.InvalidSource(index, "Not a decodable image or PDF"))
-            return LoadedSource.Image(bitmap)
+        val file = try {
+            materialize(source, index)
         } catch (e: ScannerException) {
             throw e
         } catch (e: SecurityException) {
-            throw ScannerException(ScannerError.InvalidSource(index, "Permission denied: ${e.message}"))
+            throw invalid(index, "Permission denied")
         } catch (e: Exception) {
-            throw ScannerException(ScannerError.InvalidSource(index, e.message ?: e.javaClass.simpleName))
+            throw invalid(index, "Cannot read the source (${e.javaClass.simpleName})")
+        }
+
+        return try {
+            if (!file.file.canRead()) throw invalid(index, "File does not exist or cannot be read")
+            if (hasPdfHeader(file.file)) openPdf(file, index, maxPdfPages) else openImage(file, index)
+        } catch (e: Throwable) {
+            file.release()
+            throw if (e is ScannerException) e else invalid(index, "Cannot read the source (${e.javaClass.simpleName})")
         }
     }
 
     /* ------------------------------------------------------------------- */
+    /* Reading the source into a local file                                */
+    /* ------------------------------------------------------------------- */
 
-    /** Either decoded bytes (data:/base64) or a URI readable through ContentResolver. */
-    private sealed class Input {
-        class Bytes(val data: ByteArray) : Input()
-        class ContentUri(val uri: Uri) : Input()
+    private fun materialize(source: String, index: Int): SourceFile = when {
+        source.startsWith("data:") -> copyToTempFile(decodeDataUri(source, index))
+        source.startsWith("file://") -> SourceFile(File(Uri.parse(source).path ?: ""), isTemporary = false)
+        source.startsWith("/") && File(source).exists() -> SourceFile(File(source), isTemporary = false)
+        source.startsWith("content://") || source.startsWith("android.resource://") -> copyToTempFile(openContentStream(source))
+        URI_SCHEME.containsMatchIn(source) -> throw invalid(
+            index, "Unsupported URI scheme '${source.substringBefore("://")}' (only local sources are read)"
+        )
+        else -> copyToTempFile(decodeRawBase64(source, index))
     }
 
-    private fun resolve(source: String, index: Int): Input {
-        if (source.startsWith("data:")) {
-            val comma = source.indexOf(',')
-            if (comma < 0) throw ScannerException(ScannerError.InvalidSource(index, "Malformed data URI"))
-            return Input.Bytes(Base64.decode(source.substring(comma + 1), Base64.DEFAULT))
+    private fun decodeDataUri(source: String, index: Int): InputStream {
+        val marker = source.indexOf(";base64,")
+        if (marker < 0) throw invalid(index, "Only base64 data URIs are supported")
+        return decodeBase64(source.substring(marker + ";base64,".length), index)
+    }
+
+    private fun decodeRawBase64(source: String, index: Int): InputStream {
+        if (!BASE64.matches(source)) throw invalid(index, "Unsupported source format")
+        return decodeBase64(source, index)
+    }
+
+    private fun decodeBase64(data: String, index: Int): InputStream =
+        try {
+            Base64.decode(data, Base64.DEFAULT).inputStream()
+        } catch (e: IllegalArgumentException) {
+            throw invalid(index, "Unsupported source format")
         }
-        if (source.startsWith("/")) {
-            return Input.ContentUri(Uri.fromFile(File(source)))
+
+    private fun openContentStream(source: String): InputStream =
+        context.contentResolver.openInputStream(Uri.parse(source))
+            ?: throw IllegalStateException("ContentResolver returned no stream")
+
+    /** Copies a stream into a private temp file, deleting the partial file if the copy fails. */
+    private fun copyToTempFile(input: InputStream): SourceFile {
+        val file = File(context.cacheDir, "docscanner_source_${UUID.randomUUID()}")
+        try {
+            input.use { stream -> file.outputStream().use { stream.copyTo(it) } }
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
         }
-        val uri = Uri.parse(source)
-        return when (uri.scheme) {
-            "content", "file", "android.resource" -> Input.ContentUri(uri)
-            null -> try {
-                Input.Bytes(Base64.decode(source, Base64.DEFAULT))
-            } catch (e: IllegalArgumentException) {
-                throw ScannerException(ScannerError.InvalidSource(index, "Unsupported source format"))
-            }
-            else -> throw ScannerException(
-                ScannerError.InvalidSource(index, "Unsupported URI scheme '${uri.scheme}' (only local sources are read)")
-            )
+        return SourceFile(file, isTemporary = true)
+    }
+
+    /* ------------------------------------------------------------------- */
+    /* Validating                                                          */
+    /* ------------------------------------------------------------------- */
+
+    /** PDF readers accept the `%PDF` signature anywhere in the first 1024 bytes. */
+    private fun hasPdfHeader(file: File): Boolean {
+        val head = ByteArray(PDF_HEADER_SEARCH_BYTES)
+        val length = file.inputStream().use { it.read(head) }
+        if (length < PDF_SIGNATURE.size) return false
+        return (0..length - PDF_SIGNATURE.size).any { start ->
+            PDF_SIGNATURE.indices.all { head[start + it] == PDF_SIGNATURE[it] }
         }
     }
 
-    private fun openStream(input: Input): InputStream = when (input) {
-        is Input.Bytes -> ByteArrayInputStream(input.data)
-        is Input.ContentUri -> context.contentResolver.openInputStream(input.uri)
-            ?: throw IllegalStateException("ContentResolver returned no stream for ${input.uri}")
-    }
-
-    /** Decodes an image and applies its EXIF orientation so pixels are upright. */
-    private fun decodeImage(input: Input): Bitmap? {
+    private fun openImage(file: SourceFile, index: Int): LoadedSource {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openStream(input).use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        // Downsample very large photos (e.g. 48 MP ≈ 190 MB as ARGB) by powers of two
-        // until the long side is at most MAX_IMAGE_SIDE — plenty for OCR, and avoids OOM.
-        var sampleSize = 1
-        while (max(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_IMAGE_SIDE) sampleSize *= 2
-        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-
-        val bitmap = openStream(input).use { BitmapFactory.decodeStream(it, null, decodeOptions) } ?: return null
-        val orientation = try {
-            openStream(input).use {
-                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            }
-        } catch (e: Exception) {
-            Logger.warn("Failed to read EXIF for rotation: ${e.message}")
-            ExifInterface.ORIENTATION_NORMAL
-        }
-        return rotate(bitmap, orientation)
+        BitmapFactory.decodeFile(file.file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw invalid(index, "Not a decodable image or PDF")
+        return LoadedSource.Image(file, bounds.outWidth, bounds.outHeight)
     }
 
-    private fun rotate(bitmap: Bitmap, orientation: Int): Bitmap {
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
-            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
-            else -> return bitmap
-        }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    }
-
-    /**
-     * PdfRenderer needs a seekable file descriptor; content:// streams from pickers
-     * often are not, so the PDF is first copied to a private temp file.
-     */
-    private fun openPdf(input: Input, index: Int, maxPdfPages: Int): LoadedSource {
-        val file = File(context.cacheDir, "docscanner_${UUID.randomUUID()}.pdf")
-        openStream(input).use { inStream -> file.outputStream().use { inStream.copyTo(it) } }
-
-        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    private fun openPdf(file: SourceFile, index: Int, maxPdfPages: Int): LoadedSource {
+        val descriptor = ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY)
         val renderer = try {
             PdfRenderer(descriptor)
         } catch (e: SecurityException) {
-            descriptor.close(); file.delete()
-            throw ScannerException(ScannerError.InvalidSource(index, "PDF is password protected"))
+            descriptor.close()
+            throw invalid(index, "PDF is password protected")
         } catch (e: Exception) {
-            descriptor.close(); file.delete()
-            throw ScannerException(ScannerError.InvalidSource(index, "Cannot open PDF: ${e.message}"))
+            descriptor.close()
+            throw invalid(index, "Cannot open PDF")
         }
         if (renderer.pageCount == 0) {
-            renderer.close(); descriptor.close(); file.delete()
-            throw ScannerException(ScannerError.InvalidSource(index, "PDF has no pages"))
+            renderer.close()
+            throw invalid(index, "PDF has no pages")
         }
-        return LoadedSource.Pdf(file, descriptor, renderer, maxPdfPages)
+        return LoadedSource.Pdf(file, renderer, maxPdfPages)
     }
 
-    private fun readFully(stream: InputStream, buffer: ByteArray): Int {
-        var total = 0
-        while (total < buffer.size) {
-            val read = stream.read(buffer, total, buffer.size - total)
-            if (read < 0) break
-            total += read
-        }
-        return total
-    }
+    private fun invalid(index: Int, reason: String) = ScannerException(ScannerError.InvalidSource(index, reason))
 
-    /** `%PDF` signature. */
-    private fun isPdf(header: ByteArray): Boolean =
-        header[0] == 0x25.toByte() && header[1] == 0x50.toByte() &&
-            header[2] == 0x44.toByte() && header[3] == 0x46.toByte()
+    private companion object {
+        val URI_SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
+        val BASE64 = Regex("^[A-Za-z0-9+/=\\s]+$")
+        const val PDF_HEADER_SEARCH_BYTES = 1024
+        val PDF_SIGNATURE = "%PDF".toByteArray(Charsets.US_ASCII)
+    }
 }

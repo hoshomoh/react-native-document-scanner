@@ -10,7 +10,10 @@ Pod::Spec.new do |s|
   s.license      = package["license"]
   s.authors      = package["author"]
 
+  # Runs on iOS 16+. Must be built with Xcode 26 or newer (iOS 26 SDK): the
+  # iOS 26 document-understanding APIs are compiled in and gated at runtime.
   s.platforms    = { :ios => "16.0" }
+  s.swift_version = "5.9"
   s.source       = { :git => "https://github.com/hoshomoh/react-native-document-scanner.git", :tag => "#{s.version}" }
 
   s.source_files = "ios/**/*.{h,m,mm,swift,cpp}"

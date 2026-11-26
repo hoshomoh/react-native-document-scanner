@@ -248,8 +248,11 @@ describe('parseReceipt · amounts', () => {
     expect(parseReceipt('TOTAL 3 ITEMS\nTOTAL 1200').total).toBeUndefined();
   });
 
-  it('ignores negative (discount) amounts as totals', () => {
-    expect(parseReceipt('Item 5,00\nTOTAL -5,00').total?.value).toBe('5.00');
+  it('never takes a discount line as the total', () => {
+    expect(parseReceipt('RABATT -5,00\nSUMME 10,00').total?.value).toBe(
+      '10.00'
+    );
+    expect(parseReceipt('Pfand 0,25-\nSUMME 4,75').total?.value).toBe('4.75');
   });
 
   it('does not read percentages or dates as amounts', () => {
@@ -407,6 +410,211 @@ describe('parseReceipt · edge cases', () => {
     expect(parseReceipt({ text: 'TOTAL 5.00', blocks: [] }).total?.value).toBe(
       '5.00'
     );
+  });
+});
+
+// ─── Regression tests from code review ───────────────────────────────────────
+// Expected values are read off each input by hand.
+
+describe('parseReceipt · refunds (negative totals)', () => {
+  test.each([
+    ['TOTAL -$12.00', '-12.00'],
+    ['TOTAL $-12.00', '-12.00'],
+    ['TOTAL -12.00', '-12.00'],
+    ['TOTAL − 12.00', '-12.00'],
+    ['TOTAL (12.00)', '-12.00'],
+    ['TOTAL 12.00CR', '-12.00'],
+    ['TOTAL 12,00-', '-12.00'],
+    ['Item 5,00\nTOTAL -5,00', '-5.00'],
+  ])('%j → %s', (text, total) => {
+    expect(parseReceipt(text).total?.value).toBe(total);
+  });
+
+  test.each([
+    // A dash before a payment method is punctuation, not a sign.
+    ['Total 5.00 - Visa', '5.00'],
+    // A minus between two amounts is arithmetic; the first amount is the total.
+    ['TOTAL 12,00 - 2,00', '12.00'],
+    ['TOTAL 3 x 4.00 12.00', '12.00'],
+  ])('%j → %s', (text, total) => {
+    expect(parseReceipt(text).total?.value).toBe(total);
+  });
+});
+
+describe('parseReceipt · labels and tax', () => {
+  test.each([
+    ['Subtotal 10.00\nTax 1.00\nTotal after tax 11.00', '11.00'],
+    ['Item 3.00\nTotal w/ Tax 3.27', '3.27'],
+    ['Total TVA incluse 12,00', '12.00'],
+    ['Total MwSt. enthalten 12,00', '12.00'],
+  ])('tax-included total %j → %s', (text, total) => {
+    expect(parseReceipt(text).total?.value).toBe(total);
+  });
+
+  test.each([
+    ['Total: 12.00 Tip: 2.00', '12.00'],
+    ['Tip: 2.00 Total: 14.00', '14.00'],
+  ])('two labels on one line %j → %s', (text, total) => {
+    expect(parseReceipt(text).total?.value).toBe(total);
+  });
+
+  it('pairs a dual-currency total with its own currency', () => {
+    const a = parseReceipt('SHOP\nTOTAL 23.47 EUR / 45.90 BGN');
+    expect([a.total?.value, a.currency?.value]).toEqual(['23.47', 'EUR']);
+    const b = parseReceipt('Total EUR 10.00 (BGN 19.56)');
+    expect([b.total?.value, b.currency?.value]).toEqual(['10.00', 'EUR']);
+  });
+
+  test.each([
+    ['TOTAL 1200 EUR', '1200', 'EUR'],
+    ['TOTAL 1200 USD', '1200', 'USD'],
+    ['TOTAL EUR 1200', '1200', 'EUR'],
+  ])('integer amount with an ISO code %j', (text, total, currency) => {
+    const r = parseReceipt(text);
+    expect([r.total?.value, r.currency?.value]).toEqual([total, currency]);
+  });
+
+  test.each(['TOTAL 1.23,45', 'TOTAL 12.00.50', 'Bon-Nr 22.11.2026.1'])(
+    'malformed numbers are not amounts: %j',
+    (text) => {
+      expect(parseReceipt(text).total).toBeUndefined();
+    }
+  );
+
+  it('is as confident with a currency on the next line as without', () => {
+    const withCurrency = parseReceipt('TOTAL\n12,00 EUR').total!;
+    const without = parseReceipt('TOTAL\n12,00').total!;
+    expect(withCurrency.value).toBe('12.00');
+    expect(withCurrency.confidence).toBe(without.confidence);
+  });
+});
+
+describe('parseReceipt · currency evidence', () => {
+  it('does not read a French VAT id (FR 32…) as Swiss francs', () => {
+    expect(
+      parseReceipt(
+        'BRASSERIE\nN° TVA intracom. FR 32 123456789\nTOTAL TTC 12,00'
+      ).currency
+    ).toBeUndefined();
+    expect(
+      parseReceipt('TVA FR32123456789\nTOTAL 12,00').currency
+    ).toBeUndefined();
+  });
+
+  it('reports a bare $ as USD with lower confidence than an explicit code', () => {
+    const bare = parseReceipt('TOTAL $12.00').currency!;
+    const explicit = parseReceipt('TOTAL USD 12.00').currency!;
+    expect(bare.value).toBe('USD');
+    expect(bare.confidence).toBeLessThan(explicit.confidence);
+  });
+
+  it('does not read dates month-first from a bare $ alone', () => {
+    // Australian receipt: 3 April.
+    const r = parseReceipt('WOOLWORTHS\n03/04/2026 10:15\nTOTAL $12.00');
+    expect(r.date?.value).toBe('2026-04-03');
+  });
+
+  it('reads dates month-first for USD named explicitly or with a US address', () => {
+    expect(parseReceipt('03/04/2026\nTOTAL USD 12.00').date?.value).toBe(
+      '2026-03-04'
+    );
+    expect(
+      parseReceipt('SHOP\nAustin, TX 78701\n03/04/2026\nTOTAL $12.00').date
+        ?.value
+    ).toBe('2026-03-04');
+  });
+});
+
+describe('parseReceipt · dates and times (review)', () => {
+  it('ignores a French return-by date even though "le" precedes it', () => {
+    const r = parseReceipt(
+      'LE CLUB\nTOTAL 5,00\n22.11.2026\nRetour avant le 22.12.2026'
+    );
+    expect(r.date?.value).toBe('2026-11-22');
+  });
+
+  it('treats "le" directly before a date as a date label', () => {
+    expect(parseReceipt('Le 22/11/2026 à 14:32\nTOTAL 5,00').date?.value).toBe(
+      '2026-11-22'
+    );
+  });
+
+  test.each([
+    ['TARİH 22.11.2026\nSAAT 18.20\nTOPLAM 50,00 TL', '18:20', '50.00'],
+    ['Uhrzeit 20.15', '20:15', undefined],
+    ['Zeit: 14.32', '14:32', undefined],
+    ['TOTAL 10.45 Uhr', '10:45', undefined],
+  ])('labelled dotted time %j', (text, time, total) => {
+    const r = parseReceipt(text);
+    expect(r.time?.value).toBe(time);
+    expect(r.total?.value).toBe(total);
+  });
+
+  test.each([
+    ['22nd Nov 2026', '2026-11-22'],
+    ['22.11.99', '1999-11-22'],
+    ['22.11.26', '2026-11-22'],
+  ])('%j → %s', (text, date) => {
+    expect(parseReceipt(text).date?.value).toBe(date);
+  });
+
+  test.each(['Time 0:30 PM', 'Seat 1H30'])('no time in %j', (text) => {
+    expect(parseReceipt(text).time).toBeUndefined();
+  });
+});
+
+describe('parseReceipt · merchant (review)', () => {
+  test.each([
+    ['Total items: 3\nTOTAL 9.99'],
+    ['TOTAL\n12,00'],
+    ['Total 12.00\nEUR'],
+    ['TOTAL 10.45 Uhr'],
+  ])('a label line is never the merchant: %j', (text) => {
+    expect(parseReceipt(text).merchant).toBeUndefined();
+  });
+
+  test.each([
+    ['TOTAL WINE & MORE\nTOTAL 5.00', 'TOTAL WINE & MORE'],
+    ['THE SPORTS BAR\nTOTAL 5.00', 'THE SPORTS BAR'],
+  ])('keeps shop names that contain a label word: %j', (text, merchant) => {
+    expect(parseReceipt(text).merchant?.value).toBe(merchant);
+  });
+
+  it('finds the merchant on a receipt that starts low in the photo', () => {
+    const rows = ['ACME STORES', 'Milk  2.00', 'TOTAL  2.00'];
+    const blocks: TextBlock[] = rows.map((text, i) => ({
+      text,
+      frame: { x: 0.2, y: 0.35 + i * 0.05, width: 0.5, height: 0.03 },
+    }));
+    expect(parseReceipt({ blocks }).merchant?.value).toBe('ACME STORES');
+  });
+});
+
+describe('parseReceipt · text normalisation', () => {
+  it('keeps positions aligned for characters whose upper case is longer', () => {
+    // ŉ upper-cases to two characters; the time mask must not shift onto the price.
+    const r = parseReceipt('TOTAL ŉŉ 10:00 5,00');
+    expect(r.total?.value).toBe('5.00');
+    expect(r.time?.value).toBe('10:00');
+  });
+
+  it('keeps positions aligned for Hangul', () => {
+    const r = parseReceipt('합계합계 12:30 5,00');
+    expect(r.total?.value).toBe('5.00');
+    expect(r.time?.value).toBe('12:30');
+  });
+});
+
+describe('parseReceipt · performance', () => {
+  test.each([
+    ['a line of 20,000 digits', '9'.repeat(20_000)],
+    ['a line of 10,000 "1 "', '1 '.repeat(10_000)],
+    ['a line of 5,000 "11/"', '11/'.repeat(5_000)],
+    ['5,000 receipt lines', 'Item 1,00\n'.repeat(5_000) + 'TOTAL 5000,00'],
+  ])('parses %s in under 200 ms', (_name, text) => {
+    const started = Date.now();
+    parseReceipt(text);
+    expect(Date.now() - started).toBeLessThan(200);
   });
 });
 
