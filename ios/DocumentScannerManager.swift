@@ -9,13 +9,16 @@ import React
  1. Interfacing with `VNDocumentCameraViewController`.
  2. Managing the scanning session lifecycle.
  3. Delegating processing to `ImageProcessor`.
+
+ Only one scanner UI can be open at a time; `processDocuments` calls are
+ independent of it and of each other, each with its own promise.
  */
 @objc(DocumentScannerManager)
-@available(iOS 13.0, *)
 public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDelegate {
 
-  private var resolve: RCTPromiseResolveBlock?
-  private var reject: RCTPromiseRejectBlock?
+  /* Pending scanDocuments promise. Only touched on the main thread. */
+  private var scanResolve: RCTPromiseResolveBlock?
+  private var scanReject: RCTPromiseRejectBlock?
   private var scanOptions: [String: Any]?
 
   /* ----------------------------------------------------------------------- */
@@ -24,27 +27,32 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
 
   @objc
   public func scanDocuments(_ options: NSDictionary?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-    self.resolve = resolve
-    self.reject = reject
-    self.scanOptions = options as? [String: Any]
-
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
 
-      guard VNDocumentCameraViewController.isSupported else {
-        self.rejectError(.notSupported)
+      guard self.scanResolve == nil else {
+        DocumentScannerManager.reject(reject, .operationFailed("A scan is already in progress"))
         return
       }
+
+      guard VNDocumentCameraViewController.isSupported else {
+        DocumentScannerManager.reject(reject, .notSupported)
+        return
+      }
+
+      guard let topController = self.topMostViewController() else {
+        DocumentScannerManager.reject(reject, .operationFailed("Could not find top view controller."))
+        return
+      }
+
+      self.scanResolve = resolve
+      self.scanReject = reject
+      self.scanOptions = options as? [String: Any]
 
       let scannerViewController = VNDocumentCameraViewController()
       scannerViewController.delegate = self
       scannerViewController.modalPresentationStyle = .fullScreen
-
-      if let topController = self.getTopMostViewController() {
-        topController.present(scannerViewController, animated: true, completion: nil)
-      } else {
-        self.rejectError(.operationFailed("Could not find top view controller."))
-      }
+      topController.present(scannerViewController, animated: true, completion: nil)
     }
   }
 
@@ -53,30 +61,34 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
   /* ----------------------------------------------------------------------- */
   @objc
   public func processDocuments(_ options: NSDictionary, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-    self.resolve = resolve
-    self.reject = reject
-
-    Task(priority: .userInitiated) { [weak self] in
-      guard let self = self else { return }
-
+    Task(priority: .userInitiated) {
       guard let opts = ProcessOptions(from: options as? [String: Any]) else {
-        self.rejectError(.configurationError("Missing 'images' array in options"))
+        DocumentScannerManager.reject(reject, .configurationError("Missing 'images' array in options"))
+        return
+      }
+      guard !opts.images.isEmpty else {
+        DocumentScannerManager.reject(reject, .configurationError("No images provided to process"))
         return
       }
 
-      /* Load images from sources */
-      let images = opts.images.compactMap { ImageUtil.loadImage(from: $0) }
+      do {
+        /* Load every source first so a bad source fails fast, before any OCR work. */
+        var pages: [ImageProcessor.Page] = []
+        for (sourceIndex, source) in opts.images.enumerated() {
+          let images = try ImageUtil.loadPages(from: source, index: sourceIndex, maxPdfPages: opts.maxPdfPages)
+          for (pageIndex, image) in images.enumerated() {
+            pages.append(ImageProcessor.Page(image: image, sourceIndex: sourceIndex, pageIndex: pageIndex))
+          }
+        }
 
-      if images.isEmpty {
-        self.rejectError(.configurationError("Could not load any valid images"))
-        return
+        /* Process all pages — async, never blocks the UI thread */
+        let results = await ImageProcessor.processAll(pages, options: opts)
+        resolve(results.map { $0.dictionary })
+      } catch let error as ScannerError {
+        DocumentScannerManager.reject(reject, error)
+      } catch {
+        DocumentScannerManager.reject(reject, .operationFailed(error.localizedDescription))
       }
-
-      /* Process all images — async, never blocks the UI thread */
-      let results = await ImageProcessor.processAll(images, options: opts)
-
-      self.resolve?(results.map { $0.dictionary })
-      self.cleanup()
     }
   }
 
@@ -92,13 +104,13 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
 
   public func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
     controller.dismiss(animated: true) { [weak self] in
-      self?.rejectError(.canceled)
+      self?.finishScan(with: .canceled)
     }
   }
 
   public func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
     controller.dismiss(animated: true) { [weak self] in
-      self?.rejectError(.operationFailed(error.localizedDescription))
+      self?.finishScan(with: .operationFailed(error.localizedDescription))
     }
   }
 
@@ -107,42 +119,51 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
   /* ----------------------------------------------------------------------- */
 
   private func processScan(_ scan: VNDocumentCameraScan) {
-    Task(priority: .userInitiated) { [weak self] in
-      guard let self = self else { return }
+    guard let resolve = scanResolve else { return }
+    let opts = ScanOptions(from: scanOptions, fallbackPageCount: scan.pageCount)
+    let pageLimit = opts.maxPageCount == 0 ? scan.pageCount : min(scan.pageCount, opts.maxPageCount)
 
-      let opts = ScanOptions(from: self.scanOptions, fallbackPageCount: scan.pageCount)
-      let pageLimit = opts.maxPageCount == 0 ? scan.pageCount : min(scan.pageCount, opts.maxPageCount)
+    /* Collect upright images from the scan while still on the main thread. */
+    var pages: [ImageProcessor.Page] = []
+    for i in 0..<pageLimit {
+      let image = ImageUtil.normalizedOrientation(scan.imageOfPage(at: i))
+      pages.append(ImageProcessor.Page(image: image, sourceIndex: i, pageIndex: 0))
+    }
+    clearScanState()
 
-      /* Collect images from scan */
-      var images: [UIImage] = []
-      for i in 0..<pageLimit {
-        images.append(scan.imageOfPage(at: i))
-      }
-
+    Task(priority: .userInitiated) {
       /* Process all images — async, never blocks the UI thread */
-      let results = await ImageProcessor.processAll(images, options: opts)
-
-      self.resolve?(results.map { $0.dictionary })
-      self.cleanup()
+      let results = await ImageProcessor.processAll(pages, options: opts)
+      resolve(results.map { $0.dictionary })
     }
   }
 
-  private func getTopMostViewController() -> UIViewController? {
-    if #available(iOS 13.0, *) {
-        return UIApplication.shared.windows.first { $0.isKeyWindow }?.rootViewController
-    } else {
-        return UIApplication.shared.keyWindow?.rootViewController
+  private func finishScan(with error: ScannerError) {
+    if let reject = scanReject {
+      DocumentScannerManager.reject(reject, error)
     }
+    clearScanState()
   }
 
-  private func rejectError(_ error: ScannerError) {
-      self.reject?("error", error.localizedDescription, error)
-      self.cleanup()
+  private func clearScanState() {
+    scanResolve = nil
+    scanReject = nil
+    scanOptions = nil
   }
 
-  private func cleanup() {
-    self.resolve = nil
-    self.reject = nil
-    self.scanOptions = nil
+  private func topMostViewController() -> UIViewController? {
+    let window = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
+  }
+
+  private static func reject(_ reject: RCTPromiseRejectBlock, _ error: ScannerError) {
+    reject(error.code, error.localizedDescription, error)
   }
 }

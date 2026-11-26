@@ -2,167 +2,96 @@ package com.documentscanner
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
-import androidx.exifinterface.media.ExifInterface
 import android.util.Base64
 import com.facebook.react.bridge.Arguments
-import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
 import java.util.UUID
 
 /**
  * Utility class for image processing operations.
- * Handles loading, rotating, filtering, and running OCR on images.
+ * Handles filtering, saving, encoding and running OCR on one page at a time.
  * All operations are executed on a background IO dispatcher.
  */
 class ImageProcessor(private val context: Context) {
 
     /**
-     * Main processing pipeline.
-     * 1. Loads the bitmap (handling EXIF rotation).
-     * 2. Applies filters (Grayscale, Monochrome).
-     * 3. Saves processing result to a temp file (required for OCR/Base64 consistency).
-     * 4. Encodes to Base64 (optional).
-     * 5. Runs OCR (optional).
+     * Main processing pipeline for one upright page bitmap.
+     * 1. Applies filters (Grayscale, Monochrome, ...).
+     * 2. Saves the result to a cache file in the requested format/quality.
+     * 3. Encodes to Base64 (optional).
+     * 4. Runs OCR (optional).
      *
-     * @param uriStr The source URI of the image (file://, content://, data:...)
+     * @param page Upright page bitmap (EXIF already applied / PDF page rendered).
+     * @param sourceIndex Index of the source (or scanned page) this page came from.
+     * @param pageIndex Page number within the source (PDF page, otherwise 0).
      * @param options Processing options (quality, format, filters, etc.)
-     * @return WritableMap containing uri, base64, text, blocks, etc.
+     * @return WritableMap matching the JS `ScanResult` shape.
      */
-    suspend fun process(uriStr: String, options: BaseOptions): WritableMap = withContext(Dispatchers.IO) {
-        val result = Arguments.createMap()
-        result.putString("uri", uriStr) // Default to original URI if something fails
-
-        try {
-            val uri = Uri.parse(uriStr)
-            var bitmap = loadBitmap(uri) ?: return@withContext result
+    suspend fun process(page: Bitmap, sourceIndex: Int, pageIndex: Int, options: BaseOptions): WritableMap =
+        withContext(Dispatchers.IO) {
+            val result = Arguments.createMap()
+            result.putInt("sourceIndex", sourceIndex)
+            result.putInt("pageIndex", pageIndex)
 
             // 1. Apply Filters
-            val filter = options.filter
-            if (filter != "color") {
-                Logger.log("Applying filter: $filter")
-                bitmap = applyFilter(bitmap, filter)
-            }
+            val bitmap = if (options.filter != "color") {
+                Logger.log("Applying filter: ${options.filter}")
+                applyFilter(page, options.filter)
+            } else page
+
+            result.putInt("width", bitmap.width)
+            result.putInt("height", bitmap.height)
 
             // 2. Save Processed Image
-            // We save to the cache directory to ensure we deliver a clean file that matches the requested format/quality.
             val qualityInt = (options.quality * 100).toInt().coerceIn(0, 100)
-            
-            val format = options.format
-            val compressFormat = if (format == "png") Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-            
-            val newFile = File(context.cacheDir, "scan_${UUID.randomUUID()}.${if (format == "png") "png" else "jpg"}")
-            val fos = FileOutputStream(newFile)
-            bitmap.compress(compressFormat, qualityInt, fos)
-            fos.close()
-            
-            val newUri = Uri.fromFile(newFile).toString()
-            result.putString("uri", newUri)
+            val isPng = options.format == "png"
+            val compressFormat = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val encoded = ByteArrayOutputStream().use { out ->
+                bitmap.compress(compressFormat, qualityInt, out)
+                out.toByteArray()
+            }
+            val newFile = File(context.cacheDir, "scan_${UUID.randomUUID()}.${if (isPng) "png" else "jpg"}")
+            FileOutputStream(newFile).use { it.write(encoded) }
+
+            result.putString("uri", Uri.fromFile(newFile).toString())
+            result.putString("mimeType", options.mimeType)
+            result.putDouble("size", encoded.size.toDouble())
 
             // 3. Base64 Generation
             if (options.includeBase64) {
-                val byteArrayOutputStream = ByteArrayOutputStream()
-                bitmap.compress(compressFormat, qualityInt, byteArrayOutputStream)
-                val byteArray = byteArrayOutputStream.toByteArray()
-                val base64String = Base64.encodeToString(byteArray, Base64.NO_WRAP)
-                result.putString("base64", base64String)
+                result.putString("base64", Base64.encodeToString(encoded, Base64.NO_WRAP))
             }
 
             // 4. Optical Character Recognition (OCR)
             if (options.includeText) {
                 Logger.log("Running OCR on processed image (Version ${options.textVersion})")
-                val ocrResult = TextRecognizer.processImage(context, Uri.fromFile(newFile), options.textVersion)
+                val ocrResult = TextRecognizer.processBitmap(bitmap, options.textVersion)
                 result.putString("text", ocrResult.getString("text"))
                 if (ocrResult.hasKey("blocks")) {
                     result.putArray("blocks", ocrResult.getArray("blocks"))
                 }
             }
 
-        } catch (e: Exception) {
-            Logger.error("Failed to process image: $uriStr", e)
-             // Swallow specific image error to allow other images in a batch to proceed.
+            // 5. Metadata
+            val metadataMap = Arguments.createMap()
+            metadataMap.putString("platform", "android")
+            metadataMap.putInt("textVersion", options.textVersion)
+            metadataMap.putString("filter", options.filter)
+            metadataMap.putString("ocrEngine", if (options.includeText) "MLKit" else "none")
+            result.putMap("metadata", metadataMap)
+
+            return@withContext result
         }
-
-        // 5. Metadata
-        val metadataMap = Arguments.createMap()
-        metadataMap.putString("platform", "android")
-        metadataMap.putInt("textVersion", options.textVersion)
-        metadataMap.putString("filter", options.filter)
-        metadataMap.putString("ocrEngine", if (options.includeText) "MLKit" else "none")
-        result.putMap("metadata", metadataMap)
-
-        return@withContext result
-    }
-
-    /**
-     * Loads a Bitmap from a URI, handling various schemes and correcting orientation.
-     * Supports: content://, file://, data:image/base64
-     */
-    private fun loadBitmap(uri: Uri): Bitmap? {
-         try {
-             // Handle data URI (Base64)
-             if (uri.scheme == "data") {
-                 val base64Data = uri.toString().substringAfter(",")
-                 val decodedBytes = Base64.decode(base64Data, Base64.DEFAULT)
-                 return BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-             }
-
-             // Handle Content/File URIs
-             var inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-             val originalBitmap = BitmapFactory.decodeStream(inputStream)
-             inputStream?.close()
-
-             if (originalBitmap == null) {
-                 Logger.warn("Failed to decode bitmap from $uri")
-                 return null
-             }
-
-             // Read EXIF to determine orientation
-             // This is critical for images from Gallery or Camera which might use orientation tags
-             inputStream = context.contentResolver.openInputStream(uri)
-             if (inputStream == null) return originalBitmap
-
-             try {
-                val exif = ExifInterface(inputStream)
-                val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-                inputStream.close()
-                return rotateBitmap(originalBitmap, orientation)
-             } catch (e: Exception) {
-                // If EXIF fails (e.g. some streams don't support it), fail safe and return original
-                Logger.warn("Failed to read EXIF for rotation: ${e.message}")
-                return originalBitmap
-             }
-         } catch (e: Exception) {
-             Logger.error("Error loading bitmap", e)
-             return null
-         }
-    }
-
-    /**
-     * Rotates a bitmap based on EXIF orientation.
-     */
-    private fun rotateBitmap(bitmap: Bitmap, orientation: Int): Bitmap {
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            else -> return bitmap
-        }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    }
 
     /**
      * Applies color or convolution filters to the bitmap.

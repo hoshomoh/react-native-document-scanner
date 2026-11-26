@@ -13,35 +13,145 @@ public class ImageUtil {
     /* ----------------------------------------------------------------------- */
     
     /**
-     Loads a UIImage from a source string.
-     - Parameter source: Can be a file URI, data URI, or raw base64 string.
-     - Returns: The loaded UIImage, or nil if loading fails.
+     Loads every page of a source: one image for an image source, one rendered
+     image per page (up to `maxPdfPages`) for a PDF. Images are returned with
+     `.up` orientation so OCR, filters and saved files all see upright pixels.
+     - Parameters:
+       - source: A file URI, absolute path, data URI or raw base64 string.
+       - index: Position of the source in the request, used in error messages.
+       - maxPdfPages: Upper bound on pages rendered from a PDF.
+     - Throws: `ScannerError.invalidSource` when the source cannot be read or decoded.
      */
-    public static func loadImage(from source: String) -> UIImage? {
+    public static func loadPages(from source: String, index: Int, maxPdfPages: Int) throws -> [UIImage] {
+        let data = try readData(from: source, index: index)
+
+        if isPDF(data) {
+            let pages = try renderPDF(data, index: index, maxPages: maxPdfPages)
+            if pages.isEmpty {
+                throw ScannerError.invalidSource(index: index, reason: "PDF has no pages")
+            }
+            return pages
+        }
+
+        guard let image = UIImage(data: data) else {
+            throw ScannerError.invalidSource(index: index, reason: "Not a decodable image or PDF")
+        }
+        return [normalizedOrientation(image)]
+    }
+
+    /** Reads the raw bytes behind a source string. */
+    private static func readData(from source: String, index: Int) throws -> Data {
+        if source.hasPrefix("ph://") || source.hasPrefix("assets-library://") {
+            throw ScannerError.invalidSource(
+                index: index,
+                reason: "Photos library identifiers (ph://) are not supported. Pass the file:// URI your image picker returns."
+            )
+        }
+
         /* File URL (file:// or absolute path) */
         if source.hasPrefix("file://") || source.hasPrefix("/") {
-            let path = source.hasPrefix("file://") ? String(source.dropFirst(7)) : source
-            return UIImage(contentsOfFile: path)
-        }
-        
-        /* Data URI (e.g., data:image/png;base64,...) */
-        if source.hasPrefix("data:") {
-            if let commaIndex = source.firstIndex(of: ",") {
-                let base64String = String(source[source.index(after: commaIndex)...])
-                if let data = Data(base64Encoded: base64String) {
-                    return UIImage(data: data)
-                }
+            let url = source.hasPrefix("file://")
+                ? (URL(string: source) ?? URL(fileURLWithPath: String(source.dropFirst(7))))
+                : URL(fileURLWithPath: source)
+            do {
+                return try Data(contentsOf: url, options: .mappedIfSafe)
+            } catch {
+                throw ScannerError.invalidSource(index: index, reason: "Cannot read file: \(error.localizedDescription)")
             }
-            return nil
         }
-        
+
+        /* Data URI (e.g., data:image/png;base64,... or data:application/pdf;base64,...) */
+        if source.hasPrefix("data:") {
+            guard let commaIndex = source.firstIndex(of: ","),
+                  let data = Data(base64Encoded: String(source[source.index(after: commaIndex)...]),
+                                  options: .ignoreUnknownCharacters) else {
+                throw ScannerError.invalidSource(index: index, reason: "Malformed data URI")
+            }
+            return data
+        }
+
         /* Raw base64 string */
-        if let data = Data(base64Encoded: source) {
-            return UIImage(data: data)
+        if let data = Data(base64Encoded: source, options: .ignoreUnknownCharacters), !data.isEmpty {
+            return data
         }
-        
-        Logger.warn("Could not load image from source: \(source.prefix(50))...")
-        return nil
+
+        throw ScannerError.invalidSource(index: index, reason: "Unsupported source format")
+    }
+
+    /** True when the bytes start with the PDF signature `%PDF`. */
+    static func isPDF(_ data: Data) -> Bool {
+        return data.count >= 4 && data.prefix(4).elementsEqual([0x25, 0x50, 0x44, 0x46])
+    }
+
+    /// Longest side, in pixels, of a rendered PDF page (≈ A4 at 300 dpi).
+    private static let pdfTargetLongSide: CGFloat = 2480
+
+    /**
+     Renders PDF pages to opaque images on a white background, honouring each
+     page's crop box and rotation.
+     */
+    private static func renderPDF(_ data: Data, index: Int, maxPages: Int) throws -> [UIImage] {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let document = CGPDFDocument(provider) else {
+            throw ScannerError.invalidSource(index: index, reason: "Cannot open PDF")
+        }
+        if document.isEncrypted && !document.isUnlocked && !document.unlockWithPassword("") {
+            throw ScannerError.invalidSource(index: index, reason: "PDF is password protected")
+        }
+
+        let pageCount = min(document.numberOfPages, maxPages)
+        var images: [UIImage] = []
+        for pageNumber in stride(from: 1, through: pageCount, by: 1) {
+            guard let page = document.page(at: pageNumber) else { continue }
+
+            let box = page.getBoxRect(.cropBox)
+            let rotated = abs(page.rotationAngle) % 180 == 90
+            let pageSize = rotated ? CGSize(width: box.height, height: box.width) : box.size
+            guard pageSize.width > 0, pageSize.height > 0 else { continue }
+
+            let scale = min(4.0, pdfTargetLongSide / max(pageSize.width, pageSize.height))
+            let pixelSize = CGSize(width: (pageSize.width * scale).rounded(), height: (pageSize.height * scale).rounded())
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(size: pixelSize, format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: pixelSize))
+                let cg = ctx.cgContext
+                /* UIKit is top-left origin; PDF drawing expects bottom-left. */
+                cg.translateBy(x: 0, y: pixelSize.height)
+                cg.scaleBy(x: scale, y: -scale)
+                cg.concatenate(page.getDrawingTransform(.cropBox,
+                                                        rect: CGRect(origin: .zero, size: pageSize),
+                                                        rotate: 0,
+                                                        preserveAspectRatio: true))
+                cg.drawPDFPage(page)
+            }
+            images.append(image)
+        }
+        return images
+    }
+
+    /**
+     Redraws an image so its pixel data is upright (`imageOrientation == .up`).
+     Photos from the camera roll often store rotated pixels plus an EXIF
+     orientation flag; Vision and CoreImage read the raw pixels, so without
+     this step OCR runs on a sideways image.
+     */
+    public static func normalizedOrientation(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    /** Pixel dimensions of an image (not points). */
+    public static func pixelSize(of image: UIImage) -> (width: Int, height: Int) {
+        if let cg = image.cgImage { return (cg.width, cg.height) }
+        return (Int(image.size.width * image.scale), Int(image.size.height * image.scale))
     }
     
     /* ----------------------------------------------------------------------- */
@@ -218,16 +328,16 @@ public class ImageUtil {
        - format: "jpg" or "png".
      - Returns: The absolute path string of the saved file.
      */
-    public static func saveImage(_ image: UIImage, quality: CGFloat, format: String) throws -> String {
+    public static func saveImage(_ image: UIImage, quality: CGFloat, format: String) throws -> (uri: String, size: Int) {
         let fileURL = createTempFileURL(format: format)
-        
+
         guard let data = imageData(from: image, format: format, quality: quality) else {
             throw ScannerError.operationFailed("Could not generate data for image.")
         }
-        
+
         do {
             try data.write(to: fileURL)
-            return fileURL.absoluteString
+            return (fileURL.absoluteString, data.count)
         } catch {
             throw ScannerError.operationFailed(error.localizedDescription)
         }

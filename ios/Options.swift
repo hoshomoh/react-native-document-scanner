@@ -2,6 +2,23 @@ import Foundation
 import UIKit
 
 /**
+ Text recognition settings shared by every OCR path.
+ Built once from the options dictionary and handed to `TextRecognizer`.
+ */
+public struct RecognitionConfig {
+    /// OCR engine version: 1 = Raw, 2 = Heuristic / RecognizeDocumentsRequest on iOS 26+.
+    public let version: Int
+    /// BCP 47 language identifiers in priority order. Empty = automatic detection.
+    public let languages: [String]
+    /// Words to prefer during recognition (applied by Vision only with language correction).
+    public let customWords: [String]
+    /// Explicit language-correction override. nil = per-version default.
+    public let languageCorrection: Bool?
+    /// Whether to extract iOS 26+ document structure.
+    public let includeStructure: Bool
+}
+
+/**
  Base options shared by both Scan and Process operations.
  Contains configuration for image output and OCR processing.
  */
@@ -12,15 +29,24 @@ public class BaseOptions {
     public let includeBase64: Bool
     public let includeText: Bool
     public let textVersion: Int
+    public let recognitionLanguages: [String]
+    public let customWords: [String]
+    public let languageCorrection: Bool?
+    public let includeStructure: Bool
 
-    init(quality: CGFloat, format: String, filter: String, includeBase64: Bool, includeText: Bool, textVersion: Int) {
-        self.quality = quality
-        self.format = format
-        self.filter = filter
-        self.includeBase64 = includeBase64
-        self.includeText = includeText
-        self.textVersion = textVersion
+    /// Recognition settings derived from these options.
+    public var recognition: RecognitionConfig {
+        RecognitionConfig(
+            version: textVersion,
+            languages: recognitionLanguages,
+            customWords: customWords,
+            languageCorrection: languageCorrection,
+            includeStructure: includeStructure
+        )
     }
+
+    /// MIME type of the files this configuration writes.
+    public var mimeType: String { format == "png" ? "image/png" : "image/jpeg" }
 
     /**
      Reads an integer option from the bridge dictionary.
@@ -35,6 +61,14 @@ public class BaseOptions {
         return fallback
     }
 
+    /** Reads an array of non-empty strings, ignoring any other element types. */
+    static func stringArrayOption(from dictionary: [String: Any]?, key: String) -> [String] {
+        guard let raw = dictionary?[key] as? [Any] else { return [] }
+        return raw.compactMap { $0 as? String }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     /**
      Convenience initializer to parse common options from a dictionary.
      - Parameters:
@@ -43,7 +77,7 @@ public class BaseOptions {
      */
     init(from dictionary: [String: Any]?, defaultIncludeText: Bool) {
         /* Quality: Clamp [0.1, 1.0] */
-        let q = dictionary?["quality"] as? CGFloat ?? 1.0
+        let q = (dictionary?["quality"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 1.0
         self.quality = max(0.1, min(1.0, q))
 
         /* Format: whitelist [jpg, png] */
@@ -61,6 +95,11 @@ public class BaseOptions {
         /* Text Version: allow [1, 2]. */
         let rawVersion = BaseOptions.intOption(from: dictionary, key: "textVersion", fallback: 2)
         self.textVersion = (rawVersion == 1) ? 1 : 2
+
+        self.recognitionLanguages = BaseOptions.stringArrayOption(from: dictionary, key: "recognitionLanguages")
+        self.customWords = BaseOptions.stringArrayOption(from: dictionary, key: "customWords")
+        self.languageCorrection = dictionary?["languageCorrection"] as? Bool
+        self.includeStructure = dictionary?["includeStructure"] as? Bool ?? false
     }
 }
 
@@ -92,6 +131,8 @@ public class ScanOptions: BaseOptions {
  */
 public class ProcessOptions: BaseOptions {
     public let images: [String]
+    /// Maximum pages rendered from each PDF source, clamped to [1, 100].
+    public let maxPdfPages: Int
 
     /**
      Initializes ProcessOptions from a raw dictionary.
@@ -104,6 +145,8 @@ public class ProcessOptions: BaseOptions {
             return nil
         }
         self.images = images
+        let rawMax = BaseOptions.intOption(from: dict, key: "maxPageCount", fallback: 100)
+        self.maxPdfPages = max(1, min(100, rawMax))
         super.init(from: dictionary, defaultIncludeText: true)
     }
 }

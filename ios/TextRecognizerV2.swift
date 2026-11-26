@@ -5,7 +5,6 @@ import UIKit
 /**
  Version 2: Heuristic Enhanced (Line Clustering for Layout Preservation)
  */
-@available(iOS 13.0, *)
 public class TextRecognizerV2 {
 
     public static func recognize(_ observations: [VNRecognizedTextObservation]) -> (text: String, blocks: [TextBlock]) {

@@ -11,10 +11,15 @@ import {
   Switch,
   TextInput,
   Modal,
+  Linking,
+  Platform,
+  Settings,
 } from 'react-native';
 import {
   scanDocuments,
   processDocuments,
+  parseReceipt,
+  isCancelError,
   Filter,
   Format,
   type ScanResult,
@@ -24,6 +29,8 @@ import {
   type FilterType,
   type FormatType,
 } from '@hoshomoh/react-native-document-scanner';
+import { IntegrationScreen } from './integration/IntegrationScreen';
+import type { TestContext } from './integration/runner';
 
 /* Helper Components */
 const OptionRow = ({
@@ -104,7 +111,81 @@ const MetadataCard = ({ metadata }: { metadata: ScanMetadata }) => (
   </View>
 );
 
+/* Receipt fields read by parseReceipt (pure JS, runs on the device). */
+const ReceiptCard = ({ result }: { result: ScanResult }) => {
+  const receipt = parseReceipt(result);
+  const rows: [string, string | undefined][] = [
+    ['Merchant', receipt.merchant?.value],
+    ['Total', receipt.total?.value],
+    ['Currency', receipt.currency?.value],
+    ['Date', receipt.date?.value],
+    ['Time', receipt.time?.value],
+  ];
+  return (
+    <View style={styles.metadataCard}>
+      <Text style={styles.metadataCardTitle}>Receipt (parseReceipt)</Text>
+      {rows.map(([key, value], i) => (
+        <View
+          key={key}
+          style={[
+            styles.metadataRow,
+            i === rows.length - 1 && styles.metadataRowLast,
+          ]}
+        >
+          <Text style={styles.metadataKey}>{key}</Text>
+          <Text style={styles.metadataValue}>{value ?? '—'}</Text>
+        </View>
+      ))}
+    </View>
+  );
+};
+
+/** Parses `docscannerexample://integration?simulator=1` into a test context. */
+function integrationContext(
+  url: string | null | undefined
+): TestContext | null {
+  if (!url || !url.startsWith('docscannerexample://integration')) {
+    return null;
+  }
+  return { simulator: /[?&]simulator=1\b/.test(url) };
+}
+
 export default function App() {
+  const [testContext, setTestContext] = React.useState<TestContext | null>(
+    null
+  );
+
+  React.useEffect(() => {
+    // iOS CI: `simctl launch … -dsitIntegration simulator` (a launch argument avoids
+    // the "Open in app?" prompt that `simctl openurl` shows).
+    if (Platform.OS === 'ios' && Settings.get('dsitIntegration')) {
+      setTestContext({
+        simulator: Settings.get('dsitIntegration') === 'simulator',
+      });
+      return;
+    }
+    Linking.getInitialURL().then((url) => {
+      const ctx = integrationContext(url);
+      if (ctx) {
+        setTestContext(ctx);
+      }
+    });
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      const ctx = integrationContext(url);
+      if (ctx) {
+        setTestContext(ctx);
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  if (testContext) {
+    return <IntegrationScreen context={testContext} />;
+  }
+  return <DemoApp onRunTests={() => setTestContext({ simulator: false })} />;
+}
+
+function DemoApp({ onRunTests }: { onRunTests: () => void }) {
   const [results, setResults] = React.useState<ScanResult[]>([]);
   const [isSettingsVisible, setIsSettingsVisible] = React.useState(false);
 
@@ -131,7 +212,10 @@ export default function App() {
     try {
       const scannedResults = await scanDocuments(options);
       setResults(scannedResults);
-    } catch (e: any) {
+    } catch (e: unknown) {
+      if (isCancelError(e)) {
+        return; // the user closed the scanner — not an error
+      }
       console.error('Scan failed:', e);
     }
   };
@@ -202,6 +286,9 @@ export default function App() {
           <Text style={styles.actionButtonText}>🖼️ Gallery</Text>
         </TouchableOpacity>
       </View>
+      <TouchableOpacity style={styles.testButton} onPress={onRunTests}>
+        <Text style={styles.testButtonText}>Run integration tests</Text>
+      </TouchableOpacity>
 
       {/* Settings Modal */}
       <Modal
@@ -323,6 +410,7 @@ export default function App() {
               />
             )}
             {result.metadata && <MetadataCard metadata={result.metadata} />}
+            {result.text ? <ReceiptCard result={result} /> : null}
             {result.text && (
               <View style={styles.sectionContainer}>
                 <Text style={styles.sectionTitle}>Extracted Text:</Text>
@@ -395,6 +483,19 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 8,
     elevation: 4,
+  },
+  testButton: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: '#f0f0f5',
+  },
+  testButtonText: {
+    color: '#5856D6',
+    fontSize: 14,
+    fontWeight: '600',
   },
   secondaryButton: {
     backgroundColor: '#5856D6',

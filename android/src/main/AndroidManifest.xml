@@ -1,8 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="com.documentscanner">
-    
-    <!-- Camera permission is required for the document scanner -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.INTERNET" />
-
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+      This library declares no permissions.
+      - Camera: the ML Kit document scanner runs inside Google Play services and uses its
+        camera permission ("No camera permission is needed from your app").
+      - Internet: all processing happens on the device; the library makes no network requests.
+    -->
 </manifest>

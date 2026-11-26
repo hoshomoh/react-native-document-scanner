@@ -14,6 +14,21 @@
   id _impl;
 }
 
+/* Copies an optional codegen string array into an NSArray. */
+static void putStringArray(NSMutableDictionary *dict, NSString *key,
+                           const std::optional<facebook::react::LazyVector<NSString *>> &value) {
+  if (!value.has_value()) {
+    return;
+  }
+  NSMutableArray *array = [NSMutableArray new];
+  for (NSString *item : value.value()) {
+    if (item) {
+      [array addObject:item];
+    }
+  }
+  dict[key] = array;
+}
+
 - (instancetype)init {
   if (self = [super init]) {
     Class swiftClass = NSClassFromString(@"DocumentScannerManager");
@@ -32,6 +47,12 @@
   if (options.maxPageCount().has_value()) {
     dict[@"maxPageCount"] = @(options.maxPageCount().value());
   }
+  if (options.scannerMode()) {
+    dict[@"scannerMode"] = options.scannerMode();
+  }
+  if (options.galleryImportAllowed().has_value()) {
+    dict[@"galleryImportAllowed"] = @(options.galleryImportAllowed().value());
+  }
   if (options.quality().has_value()) {
     dict[@"quality"] = @(options.quality().value());
   }
@@ -49,6 +70,14 @@
   }
   if (options.textVersion().has_value()) {
     dict[@"textVersion"] = @(options.textVersion().value());
+  }
+  putStringArray(dict, @"recognitionLanguages", options.recognitionLanguages());
+  putStringArray(dict, @"customWords", options.customWords());
+  if (options.languageCorrection().has_value()) {
+    dict[@"languageCorrection"] = @(options.languageCorrection().value());
+  }
+  if (options.includeStructure().has_value()) {
+    dict[@"includeStructure"] = @(options.includeStructure().value());
   }
 
   if (_impl) {
@@ -72,6 +101,10 @@
   }
   dict[@"images"] = images;
 
+  if (options.maxPageCount().has_value()) {
+    dict[@"maxPageCount"] = @(options.maxPageCount().value());
+  }
+
   if (options.quality().has_value()) {
     dict[@"quality"] = @(options.quality().value());
   }
@@ -89,6 +122,14 @@
   }
   if (options.textVersion().has_value()) {
     dict[@"textVersion"] = @(options.textVersion().value());
+  }
+  putStringArray(dict, @"recognitionLanguages", options.recognitionLanguages());
+  putStringArray(dict, @"customWords", options.customWords());
+  if (options.languageCorrection().has_value()) {
+    dict[@"languageCorrection"] = @(options.languageCorrection().value());
+  }
+  if (options.includeStructure().has_value()) {
+    dict[@"includeStructure"] = @(options.includeStructure().value());
   }
 
   if (_impl) {

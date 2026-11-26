@@ -1,0 +1,15 @@
+The Copper Kettle Cafe
+14 High Street
+Bath BA1 1AA
+VAT No: GB 123 4567 89
+Table 6        Covers 2
+2 x Flat White          £6.40
+1 x Bacon Sandwich      £5.95
+1 x Scone               £3.25
+Sub Total              £15.60
+Service Charge 10%      £1.56
+Total                  £17.16
+Card                   £17.16
+VAT included            £2.86
+Date: 22/11/2026  Time: 13:05
+Thank you, see you soon!

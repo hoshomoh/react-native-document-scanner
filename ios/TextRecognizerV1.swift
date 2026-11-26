@@ -4,7 +4,6 @@ import Vision
 /**
  Version 1: Raw Output (Standard Vision Behavior)
  */
-@available(iOS 13.0, *)
 public class TextRecognizerV1 {
     
     /**

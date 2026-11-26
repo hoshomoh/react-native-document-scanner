@@ -1,0 +1,119 @@
+name: Integration
+
+# On-device integration suite (example/src/integration) against Release builds
+# of the example app, plus static checks on the Android APK. See README → Testing.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android · ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: API 36
+            api-level: 36
+            target: google_apis
+          - name: API 35 · 16 KB pages
+            api-level: 35
+            target: google_apis_ps16k
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build release APK (x86_64)
+        working-directory: example/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --console=plain
+
+      - name: Check APK (no permissions from the library, no network, 16 KB alignment)
+        run: scripts/integration/check-android-apk.sh
+
+      - name: Run integration suite on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: SKIP_BUILD=1 ABI=x86_64 scripts/integration/run-android.sh
+
+  ios:
+    name: iOS · ${{ matrix.name }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Newest runtime on the runner: V2 goes through RecognizeDocumentsRequest (iOS 26+).
+          - name: newest runtime
+            device: iPhone 17
+            runtime: ''
+          # iOS 18: VNRecognizeTextRequest path, and DataDetection must stay weak-linked.
+          - name: iOS 18
+            device: iPhone 16
+            runtime: iOS-18
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          working-directory: example
+          bundler-cache: true
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Install pods
+        working-directory: example/ios
+        run: bundle exec pod install
+
+      - name: Run integration suite on the simulator
+        run: |
+          set +e
+          scripts/integration/run-ios.sh "${{ matrix.device }}" "${{ matrix.runtime }}"
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::No iOS simulator runtime matching '${{ matrix.runtime }}' on this runner — skipped"
+            exit 0
+          fi
+          exit $code

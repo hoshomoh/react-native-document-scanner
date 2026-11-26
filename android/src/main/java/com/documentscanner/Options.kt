@@ -22,6 +22,9 @@ abstract class BaseOptions(
     val includeText: Boolean,
     val textVersion: Int
 ) {
+    /** MIME type of the files this configuration writes. */
+    val mimeType: String get() = if (format == "png") "image/png" else "image/jpeg"
+
     /**
      * Secondary constructor to parse common options from a dictionary.
      * Delegates to the primary constructor with validated values.
@@ -75,6 +78,14 @@ class ScanOptions(options: ReadableMap?, fallbackPageCount: Int) : BaseOptions(o
     /** Maximum pages to scan, clamped to [0, 100]. */
     val maxPageCount: Int = parseMaxPages(options, fallbackPageCount)
 
+    /** ML Kit scanner mode: "full" (default), "baseWithFilter" or "base". */
+    val scannerMode: String = options?.takeIf { it.hasKey("scannerMode") }?.getString("scannerMode")
+        ?.takeIf { it in listOf("full", "baseWithFilter", "base") } ?: "full"
+
+    /** Whether the scanner UI offers gallery import. Default true. */
+    val galleryImportAllowed: Boolean =
+        if (options?.hasKey("galleryImportAllowed") == true) options.getBoolean("galleryImportAllowed") else true
+
     companion object {
         fun from(options: ReadableMap?): ScanOptions = ScanOptions(options, 0)
 
@@ -87,8 +98,11 @@ class ScanOptions(options: ReadableMap?, fallbackPageCount: Int) : BaseOptions(o
  * Strongly-typed options for the processDocuments() method.
  */
 class ProcessOptions(options: ReadableMap?) : BaseOptions(options, true) {
-    /** List of image URIs or Base64 strings to process. */
+    /** List of image/PDF URIs or Base64 strings to process. */
     val images: List<String> = parseImages(options)
+
+    /** Maximum pages rendered from each PDF source, clamped to [1, 100]. */
+    val maxPdfPages: Int = intOption(options, "maxPageCount", 100).coerceIn(1, 100)
 
     companion object {
         fun from(options: ReadableMap?): ProcessOptions = ProcessOptions(options)

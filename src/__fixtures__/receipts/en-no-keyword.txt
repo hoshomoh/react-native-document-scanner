@@ -1,0 +1,6 @@
+Farmers Stall 7
+Apples 3.20
+Honey 8.50
+Jam 4.75
+16.45
+Thank you!

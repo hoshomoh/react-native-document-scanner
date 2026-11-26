@@ -45,13 +45,19 @@ android {
     }
   }
 
-  lintOptions {
+  lint {
     disable "GradleCompatible"
   }
 
   compileOptions {
-    sourceCompatibility JavaVersion.VERSION_1_8
-    targetCompatibility JavaVersion.VERSION_1_8
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
   }
 }
 
@@ -61,12 +67,21 @@ repositories {
 }
 
 def kotlin_version = getExtOrDefault("kotlinVersion")
+def bundledTextRecognition = getExtOrDefault("bundledTextRecognition").toString().toBoolean()
 
 dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
+  // Note: ML Kit depends on Google's datatransport logging (usage metrics). It cannot be
+  // excluded — ML Kit loads it on every OCR call. See README → "On-device processing".
   implementation "com.google.android.gms:play-services-mlkit-document-scanner:${getExtOrDefault('mlkitScannerVersion')}"
-  implementation "com.google.android.gms:play-services-mlkit-text-recognition:${getExtOrDefault('mlkitTextRecognitionVersion')}"
+  if (bundledTextRecognition) {
+    // Model ships inside the app: no download, works offline from first launch.
+    implementation "com.google.mlkit:text-recognition:${getExtOrDefault('mlkitTextRecognitionVersion')}"
+  } else {
+    // Model is downloaded by Google Play services on the device before first use.
+    implementation "com.google.android.gms:play-services-mlkit-text-recognition:${getExtOrDefault('mlkitTextRecognitionUnbundledVersion')}"
+  }
   implementation "androidx.exifinterface:exifinterface:${getExtOrDefault('exifInterfaceVersion')}"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:${getExtOrDefault('kotlinCoroutinesPlayServicesVersion')}"
 }

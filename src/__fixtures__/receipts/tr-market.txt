@@ -1,0 +1,14 @@
+YILDIZ GIDA MARKET
+Atatürk Cad. No:15 Kadıköy/İSTANBUL
+VKN: 1234567890
+TARİH: 22.11.2026   SAAT: 18:20
+FİŞ NO: 0042
+EKMEK                 *15,00
+SÜT 1L                *42,50
+PEYNİR               *189,90
+DETERJAN           *1.050,00
+ARA TOPLAM         *1.297,40
+TOPKDV               *105,73
+TOPLAM            ₺1.297,40
+NAKİT              *1.300,00
+PARA ÜSTÜ              *2,60

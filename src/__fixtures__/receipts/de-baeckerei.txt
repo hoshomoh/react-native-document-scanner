@@ -1,0 +1,12 @@
+Bäckerei Sonnenschein GmbH
+Hauptstraße 5, 80331 München
+USt-IdNr. DE123456789
+2 Brezel                 1,80
+1 Roggenbrot             4,20
+1 Kaffee groß            2,35
+Zwischensumme            8,35
+Rabatt 10%              -0,84
+Zu zahlen                7,51 €
+EC-Karte                 7,51 €
+enth. MwSt 7%            0,49
+22.11.2026  07.45 Uhr
