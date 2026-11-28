@@ -128,24 +128,24 @@ jobs:
           if-no-files-found: ignore
 
   ios:
-    name: iOS · ${{ matrix.name }}
+    name: iOS · ${{ matrix.target }}
     # Xcode 26+ (iOS 26 SDK) is required: the library uses RecognizeDocumentsRequest.
     runs-on: macos-26
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Newest runtime: V2 goes through RecognizeDocumentsRequest (iOS 26+).
-          - name: newest runtime
-            device: iPhone 17
-            runtime: ''
-            install-runtime: ''
-          # iOS 18: VNRecognizeTextRequest path, and DataDetection must stay weak-linked.
-          - name: iOS 18
-            device: iPhone 16
-            runtime: iOS-18
-            install-runtime: '18.4'
+        # - newest runtime: V2 goes through RecognizeDocumentsRequest (iOS 26+).
+        # - iOS 18: VNRecognizeTextRequest path, and DataDetection must stay
+        #   weak-linked. Its runtime is a ~4.5 min download, so pull requests
+        #   skip it; pushes to main (every release) and manual runs include it.
+        target: ${{ fromJSON(github.event_name == 'pull_request' && '["newest runtime"]' || '["newest runtime", "iOS 18"]') }}
+    env:
+      IOS_DEVICE: ${{ matrix.target == 'iOS 18' && 'iPhone 16' || 'iPhone 17' }}
+      # Runtime name fragment for run-ios.sh; empty means the newest installed.
+      IOS_RUNTIME: ${{ matrix.target == 'iOS 18' && 'iOS-18' || '' }}
+      # Simulator runtime to download when the runner image lacks it.
+      IOS_INSTALL_RUNTIME: ${{ matrix.target == 'iOS 18' && '18.4' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -165,17 +165,28 @@ jobs:
           working-directory: example
           bundler-cache: true
 
-      - name: Install the iOS ${{ matrix.install-runtime }} simulator runtime if missing
-        if: matrix.install-runtime != ''
+      - name: Install the iOS ${{ env.IOS_INSTALL_RUNTIME }} simulator runtime if missing
+        if: env.IOS_INSTALL_RUNTIME != ''
         run: |
-          if ! xcrun simctl list runtimes | grep -q "iOS ${{ matrix.install-runtime }}"; then
-            xcodebuild -downloadPlatform iOS -buildVersion "${{ matrix.install-runtime }}" || true
+          runtimes="$(xcrun simctl list runtimes)"
+          if ! grep -q "iOS $IOS_INSTALL_RUNTIME" <<<"$runtimes"; then
+            xcodebuild -downloadPlatform iOS -buildVersion "$IOS_INSTALL_RUNTIME" || true
           fi
 
       - name: Show toolchain
         run: |
           xcodebuild -version
           xcrun simctl list runtimes
+
+      # Pods holds the pod sources and React Native's prebuilt core and
+      # dependency archives, so a hit skips those downloads.
+      - name: Cache CocoaPods
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            example/ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-pods-${{ hashFiles('example/ios/Podfile.lock', 'yarn.lock') }}
 
       - name: Install pods
         working-directory: example/ios
@@ -184,10 +195,10 @@ jobs:
       - name: Run integration suite on the simulator
         run: |
           set +e
-          scripts/integration/run-ios.sh "${{ matrix.device }}" "${{ matrix.runtime }}"
+          scripts/integration/run-ios.sh "$IOS_DEVICE" "$IOS_RUNTIME"
           code=$?
           if [ $code -eq 78 ]; then
-            echo "::warning::No iOS simulator runtime matching '${{ matrix.runtime }}' could be installed — this job tested nothing"
+            echo "::warning::No iOS simulator runtime matching '$IOS_RUNTIME' could be installed — this job tested nothing"
             exit 0
           fi
           exit $code
@@ -196,6 +207,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ios-log-${{ matrix.name }}
+          name: ios-log-${{ matrix.target }}
           path: example/ios/build/integration-logs/
           if-no-files-found: ignore
