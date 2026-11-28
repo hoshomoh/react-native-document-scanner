@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# Runs the on-device integration suite on an iOS Simulator against a Release build.
-#
-#   scripts/integration/run-ios.sh [device-type] [runtime]
-#
-#   device-type  Simulator device type name. Default: "iPhone 17".
-#   runtime      Simulator runtime identifier (com.apple.CoreSimulator.SimRuntime.iOS-18-4)
-#                or a fragment ("iOS-18" picks the newest 18.x). Default: newest installed.
-#
-# Env: SKIP_BUILD=1 reuses the last build. TIMEOUT=<seconds> (default 900).
-# Exit codes: 0 passed, 1 failed, 78 the requested runtime is not installed.
-# A fresh simulator is created for the run and deleted afterwards. The device log
-# is kept in example/ios/build/integration-logs/ for CI artifacts.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -23,8 +11,7 @@ APP="$DERIVED/Build/Products/Release-iphonesimulator/DocumentScannerExample.app"
 LOG_DIR="$ROOT/example/ios/build/integration-logs"
 LOG_PREDICATE='eventMessage CONTAINS "[DSIT]"'
 
-# Newest installed runtime matching the fragment; skips device-specific runtimes
-# such as "...SimRuntime.iOS-27-2-iPhone19-4".
+# The regex skips device-specific runtimes such as "...SimRuntime.iOS-27-2-iPhone19-4".
 find_runtime() {
   xcrun simctl list runtimes -j | python3 -c '
 import json, re, sys
@@ -74,7 +61,7 @@ fi
 echo "▸ Installing"
 xcrun simctl install "$UDID" "$APP"
 
-# Stream the app's JS console output (RCTLog → os_log); used to detect DONE.
+# RCTLog writes JS console output to os_log.
 xcrun simctl spawn "$UDID" log stream --level info --style compact \
   --predicate "$LOG_PREDICATE" >"$STREAM_LOG" 2>&1 &
 LOG_PID=$!
@@ -89,8 +76,8 @@ app_is_running() {
 }
 
 echo "▸ Launching the integration suite"
-# A launch argument (read by RN's Settings API) instead of a deep link: `simctl openurl`
-# shows an "Open in app?" prompt that cannot be answered headlessly.
+# Not a deep link: `simctl openurl` shows an "Open in app?" prompt that cannot be
+# answered headlessly. RN's Settings API reads the launch argument.
 xcrun simctl launch "$UDID" "$IOS_BUNDLE_ID" -dsitIntegration simulator >/dev/null
 launched_at=$SECONDS
 

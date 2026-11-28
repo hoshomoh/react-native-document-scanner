@@ -1,13 +1,6 @@
 import Foundation
 import Vision
 
-/**
- iOS 26+ OCR with `RecognizeDocumentsRequest`: native paragraphs, plus tables,
- lists, barcodes and detected data when structure is requested.
-
- Paragraphs are returned as blocks in the same shape as the other engines, so
- callers see no difference unless they read `structure`.
- */
 @available(iOS 26.0, *)
 enum DocumentTextRecognizer {
 
@@ -21,7 +14,7 @@ enum DocumentTextRecognizer {
             throw ScannerError.operationFailed("Text recognition failed: \(error.localizedDescription)")
         }
 
-        /* One page → one document. A photo of two receipts is still read as one document by Vision. */
+        /* Vision reads a photo of two receipts as one document. */
         guard let document = observations.first?.document else {
             return RecognitionOutput(text: "", blocks: [], structure: nil, engine: .recognizeDocuments)
         }
@@ -54,7 +47,7 @@ enum DocumentTextRecognizer {
         if !config.customWords.isEmpty {
             request.textRecognitionOptions.customWords = config.customWords
         }
-        /* Barcode detection costs time; all supported symbologies are on by default when enabled. */
+        /* All symbologies are detected by default. */
         request.barcodeDetectionOptions.enabled = config.includeStructure
         return request
     }

@@ -5,7 +5,6 @@ import { SCORES, withOcr } from './scoring';
 import type { TotalPick } from './total';
 import type { ReceiptField } from './types';
 
-/** The receipt's currency and whether it was printed unambiguously. */
 export interface CurrencyPick {
   field: ReceiptField;
   strong: boolean;
@@ -15,11 +14,6 @@ interface Hit extends CurrencyMention {
   lineIndex: number;
 }
 
-/**
- * Finds the receipt's currency, preferring (in order): the currency printed
- * next to the total amount, one on the total's line(s), one near the total,
- * and the most frequent one.
- */
 export function findCurrency(
   facts: readonly LineFacts[],
   total: TotalPick | undefined
@@ -53,7 +47,7 @@ export function findCurrency(
   return mostFrequent(hits, facts);
 }
 
-/** Every currency mention, by line. Amount-touching mentions (e.g. `N` for ₦) count when the line has no other. */
+/** `currenciesIn` misses mentions only found touching an amount, such as `N` for ₦. */
 function currencyHits(facts: readonly LineFacts[]): Hit[] {
   return facts.flatMap((fact, lineIndex) => {
     const onLine = fact.currencies.map((c) => ({ ...c, lineIndex }));
@@ -84,7 +78,6 @@ function pick(
   };
 }
 
-/** The most frequent code (ties: the first seen), less confident when several currencies appear. */
 function mostFrequent(
   hits: readonly Hit[],
   facts: readonly LineFacts[]

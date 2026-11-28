@@ -8,14 +8,8 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/**
- * Version 2: Heuristic Enhanced (Line Clustering for Layout Preservation)
- */
 object TextRecognizerV2 {
 
-    /**
-     * Internal data class representing a text element with its bounding box and confidence.
-     */
     private data class TextElement(
         val text: String,
         val left: Double,
@@ -25,22 +19,11 @@ object TextRecognizerV2 {
         val confidence: Double
     )
 
-    /**
-     * Performs heuristic-enhanced text recognition with layout preservation.
-     * Matches horizontally aligned word-level elements into logical lines.
-     *
-     * @param visionText The raw result from ML Kit.
-     * @param imagePixelWidth Original image width in pixels.
-     * @param imagePixelHeight Original image height in pixels.
-     * @return WritableMap with "text" (structured) and "blocks" (line-level metadata).
-     */
     fun process(visionText: Text, imagePixelWidth: Double, imagePixelHeight: Double): WritableMap {
         val resultMap = Arguments.createMap()
 
-        // Step 1: Extract generic "TextElement" from ML Kit's word-level elements
         val allElements = mutableListOf<TextElement>()
 
-        // Flatten to word level (line.elements) for better granular clustering
         for (block in visionText.textBlocks) {
             for (line in block.lines) {
                 for (element in line.elements) {
@@ -57,19 +40,16 @@ object TextRecognizerV2 {
             }
         }
 
-        // Step 2: Group elements into Lines using LineCluster Strategy
         class LineCluster(firstElement: TextElement) {
             val elements = mutableListOf(firstElement)
             val heights = mutableListOf(firstElement.height)
             val centerYs = mutableListOf(firstElement.top + firstElement.height / 2.0)
 
-            // Union Bounding Box state
             var uLeft = firstElement.left
             var uTop = firstElement.top
             var uRight = firstElement.left + firstElement.width
             var uBottom = firstElement.top + firstElement.height
 
-            // Medians are re-read for every candidate element, so cache them until the next add().
             private var cachedMedianHeight: Double? = null
             private var cachedMedianCenterY: Double? = null
 
@@ -78,7 +58,7 @@ object TextRecognizerV2 {
             fun medianCenterY(): Double = cachedMedianCenterY ?: median(centerYs).also { cachedMedianCenterY = it }
 
             val height: Double get() = uBottom - uTop
-            val midY: Double get() = uTop + (height / 2.0) // retained for final cluster sort
+            val midY: Double get() = uTop + (height / 2.0)
 
             fun add(element: TextElement) {
                 elements.add(element)
@@ -87,7 +67,6 @@ object TextRecognizerV2 {
                 cachedMedianHeight = null
                 cachedMedianCenterY = null
 
-                // Update union box
                 uLeft = min(uLeft, element.left)
                 uTop = min(uTop, element.top)
                 uRight = max(uRight, element.left + element.width)
@@ -95,7 +74,6 @@ object TextRecognizerV2 {
             }
         }
 
-        // Sort by midY ascending (top of page first)
         val sortedElements = allElements.sortedBy { it.top + (it.height / 2.0) }
         val clusters = mutableListOf<LineCluster>()
 
@@ -109,14 +87,13 @@ object TextRecognizerV2 {
 
             for ((index, cluster) in clusters.withIndex()) {
 
-                // 1. Height Similarity Check — use median height, not union bbox height
+                // Medians, not the union box: the union grows with every merged element.
                 val clusterMedianH = cluster.medianHeight()
                 val minH = min(clusterMedianH, elHeight)
                 val maxH = max(clusterMedianH, elHeight)
-                // Zero-height boxes carry no line information (and would make minH / maxH NaN).
+                // minH / maxH is NaN when both heights are zero.
                 if (minH <= 0.0 || (minH / maxH) < OCRConfiguration.HEIGHT_COMPATIBILITY_THRESHOLD) continue
 
-                // 2. Overlap & Centerline — use median centerY, not union bbox midY
                 val intTop = max(cluster.uTop, element.top)
                 val intBottom = min(cluster.uBottom, element.top + element.height)
                 val intHeight = max(0.0, intBottom - intTop)
@@ -130,7 +107,6 @@ object TextRecognizerV2 {
                 val isCenterClose = centerDist <= (OCRConfiguration.CENTERLINE_DISTANCE_FACTOR * typicalHeight)
 
                 if (isOverlapGood || isCenterClose) {
-                    // 3. Adaptive Cluster Growth Constraint
                     val clusterRight = cluster.uRight
                     val elementRight = element.left + element.width
                     val intersectX = max(0.0, min(clusterRight, elementRight) - max(cluster.uLeft, element.left))
@@ -162,15 +138,12 @@ object TextRecognizerV2 {
             }
         }
 
-        // Sort clusters top-to-bottom
         clusters.sortBy { it.midY }
 
-        // Step 3: Reconstruct text with adaptive column spacing + build cluster-based blocks
         val structuredText = StringBuilder()
         val blocksArray = Arguments.createArray()
 
         for (cluster in clusters) {
-            // Sort elements left-to-right for reading order
             val lineElements = cluster.elements.sortedBy { it.left }
             val medianH = cluster.medianHeight()
 
@@ -198,7 +171,6 @@ object TextRecognizerV2 {
 
             structuredText.append(lineString).append("\n")
 
-            // Build one block per cluster (line-level, aligned with text output)
             val blockMap = Arguments.createMap()
             blockMap.putString("text", lineString.toString())
 
@@ -223,7 +195,6 @@ object TextRecognizerV2 {
 
 }
 
-/** Median of a non-empty list (0.0 when empty). */
 private fun median(values: List<Double>): Double {
     if (values.isEmpty()) return 0.0
     val sorted = values.sorted()

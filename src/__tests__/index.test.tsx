@@ -72,7 +72,6 @@ describe('error helpers', () => {
       isScannerError(nativeError('INVALID_SOURCE'), ScannerErrorCode.CANCELED)
     ).toBe(false);
     expect(isScannerError(nativeError('E_SOMETHING_ELSE'))).toBe(false);
-    // Plain objects are not errors, even with a known code.
     expect(isScannerError({ code: 'CANCELED' })).toBe(false);
   });
 });

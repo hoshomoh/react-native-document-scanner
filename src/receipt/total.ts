@@ -7,10 +7,8 @@ import { blankOutCurrencies } from './currency';
 import { countLetters } from './text';
 import type { ReceiptField } from './types';
 
-/** The total and where it came from. */
 export interface TotalPick {
   field: ReceiptField;
-  /** The amount itself — its own currency decides the receipt's currency. */
   amount: Amount;
   lineIndices: number[];
 }
@@ -21,12 +19,6 @@ interface Candidate {
   lines: Line[];
 }
 
-/**
- * Finds the amount paid: the amount after the strongest total label
- * ("GRAND TOTAL" > "TOTAL" > "AMOUNT"), on the same line or the next one.
- * When nothing is labelled, falls back to the largest amount, with low
- * confidence.
- */
 export function findTotal(facts: readonly LineFacts[]): TotalPick | undefined {
   const timesSeen = countPositiveValues(facts);
   const candidates = facts.flatMap((_, i) => totalCandidates(facts, i));
@@ -41,7 +33,6 @@ export function findTotal(facts: readonly LineFacts[]): TotalPick | undefined {
   return largestAmount(facts, timesSeen);
 }
 
-/** Candidates from one line: its labelled amounts, or — for a bare label — the next line's amount. */
 function totalCandidates(facts: readonly LineFacts[], i: number): Candidate[] {
   const fact = facts[i]!;
   if (fact.amounts.length === 0) {
@@ -63,10 +54,6 @@ function totalCandidates(facts: readonly LineFacts[], i: number): Candidate[] {
   return candidates;
 }
 
-/**
- * "TOTAL" alone on its line, the amount on one of the next two lines —
- * common on narrow receipts.
- */
 function amountOnNextLines(
   facts: readonly LineFacts[],
   i: number
@@ -95,23 +82,16 @@ function amountOnNextLines(
   return undefined;
 }
 
-/** True when the line has words besides its amounts and currencies. */
 function hasOtherWords(fact: LineFacts): boolean {
   const withoutCurrencies = blankOutCurrencies(fact.line.norm);
   return countLetters(withoutCurrencies) >= 3;
 }
 
-/** A label and the amounts that follow it on a line. */
 interface Run {
   label: Label;
   amounts: Amount[];
 }
 
-/**
- * Splits a line into labelled runs, so "Total: 12.00 Tip: 2.00" yields a
- * total run and a tip run. An amount without words in front of it ("SUMME
- * 12,40 12,40", "TOTAL 23.47 EUR / 45.90 BGN") joins the previous run.
- */
 function labelledRuns(fact: LineFacts, countsExclude: boolean): Run[] {
   const runs: Run[] = [];
   let previousEnd = 0;
@@ -129,11 +109,7 @@ function labelledRuns(fact: LineFacts, countsExclude: boolean): Run[] {
   return runs;
 }
 
-/**
- * The amount of a total run: the last one in the same currency as the first,
- * skipping arithmetic terms. "TOTAL 3 x 4.00 12.00" → 12.00;
- * "TOTAL 23.47 EUR / 45.90 BGN" → 23.47 EUR; "TOTAL 12,00 - 2,00" → 12.00.
- */
+/** The line total is printed last: `TOTAL 3 x 4.00 12.00` → 12.00. */
 function lineTotalOf(amounts: readonly Amount[]): Amount | undefined {
   const terms = amounts.filter((a) => !a.isOperand);
   const currency = terms[0]?.currency?.code;
@@ -142,7 +118,6 @@ function lineTotalOf(amounts: readonly Amount[]): Amount | undefined {
     .find((a) => !a.currency || !currency || a.currency.code === currency);
 }
 
-/** No total label anywhere: the largest positive amount not on a subtotal/tax/change/… line. */
 function largestAmount(
   facts: readonly LineFacts[],
   timesSeen: ReadonlyMap<string, number>
@@ -167,7 +142,7 @@ function largestAmount(
   return toPick({ amount: best.amount, score, lines: [best.line] }, score);
 }
 
-/** How often each positive value appears — the total usually repeats on the payment line. */
+/** The total usually repeats on the payment line. */
 function countPositiveValues(facts: readonly LineFacts[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const fact of facts) {

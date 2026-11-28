@@ -18,7 +18,6 @@ interface Expected {
   time?: string;
 }
 
-/** Compares only the values; `undefined` means the field must be absent. */
 function values(r: ParsedReceipt): Expected {
   return {
     total: r.total?.value,
@@ -39,8 +38,6 @@ function expectValues(r: ParsedReceipt, expected: Expected) {
   });
 }
 
-// ─── Plain-text fixtures (text in → fields out) ──────────────────────────────
-
 const TEXT_CASES: Array<[string, Expected]> = [
   [
     'en-us-grocery.txt',
@@ -48,7 +45,7 @@ const TEXT_CASES: Array<[string, Expected]> = [
       total: '13.29',
       currency: 'USD',
       merchant: 'SUNNY DAYS MARKET',
-      // 03/04/2026 is ambiguous; USD → read as month/day/year.
+      // 03/04/2026 is ambiguous; $ plus a US ZIP/phone → month/day/year.
       date: '2026-03-04',
       time: '18:41',
     },
@@ -222,8 +219,6 @@ describe('parseReceipt · plain-text fixtures', () => {
     expect(labelled.total!.confidence).toBeGreaterThan(0.8);
   });
 });
-
-// ─── Focused cases ───────────────────────────────────────────────────────────
 
 describe('parseReceipt · amounts', () => {
   test.each([
@@ -413,9 +408,6 @@ describe('parseReceipt · edge cases', () => {
   });
 });
 
-// ─── Regression tests from code review ───────────────────────────────────────
-// Expected values are read off each input by hand.
-
 describe('parseReceipt · refunds (negative totals)', () => {
   test.each([
     ['TOTAL -$12.00', '-12.00'],
@@ -431,9 +423,7 @@ describe('parseReceipt · refunds (negative totals)', () => {
   });
 
   test.each([
-    // A dash before a payment method is punctuation, not a sign.
     ['Total 5.00 - Visa', '5.00'],
-    // A minus between two amounts is arithmetic; the first amount is the total.
     ['TOTAL 12,00 - 2,00', '12.00'],
     ['TOTAL 3 x 4.00 12.00', '12.00'],
   ])('%j → %s', (text, total) => {
@@ -509,7 +499,7 @@ describe('parseReceipt · currency evidence', () => {
   });
 
   it('does not read dates month-first from a bare $ alone', () => {
-    // Australian receipt: 3 April.
+    // Australian receipt.
     const r = parseReceipt('WOOLWORTHS\n03/04/2026 10:15\nTOTAL $12.00');
     expect(r.date?.value).toBe('2026-04-03');
   });
@@ -592,7 +582,7 @@ describe('parseReceipt · merchant (review)', () => {
 
 describe('parseReceipt · text normalisation', () => {
   it('keeps positions aligned for characters whose upper case is longer', () => {
-    // ŉ upper-cases to two characters; the time mask must not shift onto the price.
+    // ŉ upper-cases to two characters.
     const r = parseReceipt('TOTAL ŉŉ 10:00 5,00');
     expect(r.total?.value).toBe('5.00');
     expect(r.time?.value).toBe('10:00');
@@ -618,13 +608,6 @@ describe('parseReceipt · performance', () => {
   });
 });
 
-// ─── Blocks input ────────────────────────────────────────────────────────────
-
-/**
- * Lays a plain-text receipt out as OCR blocks: each line becomes a label
- * block on the left and an amount block on the right (when the line ends in
- * an amount), shuffled so the parser has to rebuild the rows from geometry.
- */
 function toBlocks(text: string): TextBlock[] {
   const blocks: TextBlock[] = [];
   const lineHeight = 0.02;
@@ -642,7 +625,7 @@ function toBlocks(text: string): TextBlock[] {
         });
         blocks.push({
           text: m[2]!.trim(),
-          // Slightly lower, as on a skewed photo.
+          // Offset as on a skewed photo.
           frame: { x: 0.65, y: y + 0.004, width: 0.3, height: lineHeight },
           confidence: 0.9,
         });
@@ -654,7 +637,7 @@ function toBlocks(text: string): TextBlock[] {
         });
       }
     });
-  // Deterministic shuffle (reverse + interleave) — order must not matter.
+  // Shuffled so rows must be rebuilt from geometry, not block order.
   const reversed = [...blocks].reverse();
   return reversed
     .filter((_, i) => i % 2 === 0)
@@ -727,7 +710,6 @@ describe('parseReceipt · blocks input', () => {
     expect(r.date?.value).toBe('2026-11-22');
     expect(r.date?.sources[0]?.blockIndices).toEqual([2]);
     expect(r.time?.value).toBe('14:32');
-    // Lower OCR confidence lowers the field confidence.
     expect(r.date!.confidence).toBeLessThan(0.95);
   });
 
@@ -756,8 +738,6 @@ describe('parseReceipt · blocks input', () => {
   });
 });
 
-// ─── Real on-device OCR output ───────────────────────────────────────────────
-
 interface OcrFixture {
   description: string;
   metadata: ScanMetadata;
@@ -769,10 +749,7 @@ function readOcr(name: string): OcrFixture {
   return JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf-8'));
 }
 
-/**
- * Expected values were read off the receipts by hand — not copied from the
- * parser's output.
- */
+/** Read off the receipts by hand, not copied from parser output. */
 const LEMITEX: Expected = {
   total: '71.00',
   currency: undefined, // no currency is printed on this receipt

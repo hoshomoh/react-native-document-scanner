@@ -1,6 +1,5 @@
 import type { TextBlock, ScanMetadata } from './NativeDocumentScanner';
 
-// Internal — not part of the public API.
 type ReconstructMode = 'paragraphs' | 'clustered';
 
 const MODE_FACTOR: Record<ReconstructMode, number> = {
@@ -9,55 +8,13 @@ const MODE_FACTOR: Record<ReconstructMode, number> = {
 };
 
 export interface ReconstructOptions {
-  /**
-   * Width of the output in characters.
-   * Default: 56. Use 48 for narrow thermal receipts, 64+ for wide documents.
-   */
+  /** Characters. */
   lineWidth?: number;
-  /**
-   * Discard blocks whose `confidence` is below this value before
-   * reconstruction. Useful when scan quality is poor and low-confidence
-   * blocks produce garbage characters that disrupt the output.
-   *
-   * Only applies to V1 on any platform. Has no effect on V2 paths (native
-   * text is returned directly) or on iOS 26+ RecognizeDocumentsRequest
-   * (paragraph confidence is not exposed by the API — blocks always pass).
-   *
-   * Suggested values: `0.3` (aggressive), `0.5` (moderate).
-   * Default: `undefined` (no filtering).
-   */
   minConfidence?: number;
-  /**
-   * Fine-tune the Y-proximity threshold directly. The threshold is
-   * `rowGroupingFactor × medianLineHeight`. Increase if blocks on the same
-   * visual line are being split into separate rows. Decrease if adjacent
-   * lines are being merged.
-   *
-   * Only applies to the block-based reconstruction path (V1 and iOS 26+).
-   */
   rowGroupingFactor?: number;
 }
 
 /**
- * Reconstructs a visually-aligned plain-text document from a `ScanResult`.
- *
- * Automatically selects the right strategy based on the OCR engine recorded
- * in `metadata` — no manual mode selection needed:
- *
- * | Engine                          | Strategy                                |
- * |---------------------------------|-----------------------------------------|
- * | V2 · MLKit or VNRecognizeText   | Returns `text` directly — the native    |
- * |                                 | clustering already produced column-     |
- * |                                 | aligned output.                         |
- * | iOS 26+ RecognizeDocumentsReq.  | Spatially reconstructs from paragraph-  |
- * |                                 | level blocks.                           |
- * | V1 · either platform            | Spatially reconstructs from line-level  |
- * |                                 | blocks.                                 |
- *
- * @param scanResult A `ScanResult` (or any object with `text`, `blocks`, `metadata`).
- * @param options    Optional output tuning.
- * @returns A plain-text string with column-aligned rows.
- *
  * @example
  * const results = await scanDocuments({ includeText: true });
  * const text = reconstructText(results[0]);
@@ -68,10 +25,7 @@ export function reconstructText(
 ): string {
   const { metadata, blocks = [], text = '' } = scanResult;
 
-  // V2 via VNRecognizeTextRequest or MLKit: the native adaptive clustering
-  // already produced column-aligned text — return it directly.
-  // If text is absent (caller omitted it), fall back to block reconstruction
-  // using the line-level cluster blocks rather than returning empty.
+  // Native V2 clustering has already column-aligned this text.
   if (
     metadata?.textVersion === 2 &&
     metadata.ocrEngine !== 'RecognizeDocumentsRequest'
@@ -82,9 +36,7 @@ export function reconstructText(
     return reconstructFromBlocks(blocks, 'clustered', options);
   }
 
-  // iOS 26+ RecognizeDocumentsRequest returns paragraph-level blocks;
-  // V1 on any platform returns line-level blocks.
-  // Both paths use the spatial block reconstruction algorithm.
+  // RecognizeDocumentsRequest blocks are paragraphs; V1 blocks are lines.
   const mode: ReconstructMode =
     metadata?.ocrEngine === 'RecognizeDocumentsRequest'
       ? 'paragraphs'
@@ -92,8 +44,6 @@ export function reconstructText(
 
   return reconstructFromBlocks(blocks, mode, options);
 }
-
-// ─── Internal block reconstruction algorithm ─────────────────────────────────
 
 function reconstructFromBlocks(
   blocks: TextBlock[],
@@ -103,7 +53,6 @@ function reconstructFromBlocks(
   const { lineWidth = 56, minConfidence } = options;
   const rowGroupingFactor = options.rowGroupingFactor ?? MODE_FACTOR[mode];
 
-  // Step 1: Filter by confidence when requested.
   const filtered =
     minConfidence !== undefined
       ? blocks.filter(
@@ -115,7 +64,6 @@ function reconstructFromBlocks(
     return '';
   }
 
-  // Step 2: Compute the median block height (= reference line height).
   const heights = filtered.map((b) => b.frame.height).sort((a, b) => a - b);
   const hMid = Math.floor(heights.length / 2);
   const typicalHeight =
@@ -126,16 +74,14 @@ function reconstructFromBlocks(
   const threshold =
     rowGroupingFactor * (typicalHeight > 0 ? typicalHeight : 0.02);
 
-  // Step 3: Sort all blocks by midY ascending (top of page first).
   const sorted = [...filtered].sort((a, b) => {
     const midA = a.frame.y + a.frame.height / 2;
     const midB = b.frame.y + b.frame.height / 2;
     return midA - midB;
   });
 
-  // Step 4: Greedy row grouping by midY proximity.
-  // Each row tracks a running median centerY so that adding blocks to one
-  // side of a long line doesn't pull the reference point away from the others.
+  // A median, not the first block's midY, so blocks on one side of a long
+  // line don't drag the row's reference point.
   interface Row {
     blocks: TextBlock[];
     midYs: number[];
@@ -177,21 +123,17 @@ function reconstructFromBlocks(
     }
   }
 
-  // Step 5: Sort rows top-to-bottom.
   rows.sort((a, b) => a.medianMidY - b.medianMidY);
 
-  // Step 6: Render each row into a fixed-width character buffer.
   const lines: string[] = [];
 
   for (const row of rows) {
-    // Sort blocks left-to-right within the row.
     const rowBlocks = [...row.blocks].sort((a, b) => a.frame.x - b.frame.x);
 
     const buf = new Array<string>(lineWidth).fill(' ');
     let cursor = 0;
 
     for (const block of rowBlocks) {
-      // Map normalized X to a character column, but never retreat behind cursor.
       const col = Math.max(Math.round(block.frame.x * lineWidth), cursor);
 
       for (let i = 0; i < block.text.length; i++) {
@@ -201,7 +143,6 @@ function reconstructFromBlocks(
         }
       }
 
-      // Advance cursor past this block + a minimum single-space gap.
       cursor = col + block.text.length + 1;
     }
 

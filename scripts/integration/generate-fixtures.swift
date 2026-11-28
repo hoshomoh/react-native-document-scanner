@@ -1,9 +1,5 @@
-// Generates the synthetic receipts, PDF and photos used by the on-device integration suite.
-//
-//   swift scripts/integration/generate-fixtures.swift example/src/integration/fixtures
-//
-// Output is committed, so this only needs re-running when the fixtures change.
-// Every value asserted in example/src/integration/tests.ts comes from the text drawn here.
+// Output is committed; re-run only when the fixtures change.
+// example/src/integration/tests.ts asserts the text drawn here.
 
 import AppKit
 import CoreImage
@@ -16,16 +12,13 @@ let outDir = URL(fileURLWithPath: CommandLine.arguments.count > 1
     : "example/src/integration/fixtures")
 try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-// MARK: - Drawing helpers
-
-/// A receipt line: left text, optional right-aligned text, style.
 struct Line {
     var left: String
     var right: String = ""
     var size: CGFloat = 34
     var bold = false
     var center = false
-    var gap: CGFloat = 0  // extra space before the line
+    var gap: CGFloat = 0
 }
 
 func font(_ size: CGFloat, bold: Bool) -> NSFont {
@@ -33,7 +26,6 @@ func font(_ size: CGFloat, bold: Bool) -> NSFont {
         ?? NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
 }
 
-/// Draws receipt lines top-down into a CGContext whose origin is bottom-left.
 func drawLines(_ lines: [Line], in ctx: CGContext, width: CGFloat, height: CGFloat, margin: CGFloat, top: CGFloat) {
     let gc = NSGraphicsContext(cgContext: ctx, flipped: false)
     NSGraphicsContext.saveGraphicsState()
@@ -66,7 +58,7 @@ func bitmapContext(width: Int, height: Int) -> CGContext {
     return ctx
 }
 
-/// Width of every receipt image, in pixels. Tests assert it (tests.ts → RECEIPT_WIDTH).
+/// example/src/integration/tests.ts asserts this (RECEIPT_WIDTH).
 let receiptWidth = 1000
 
 func receiptImage(_ lines: [Line], width: Int = receiptWidth, height: Int = 1500, extra: ((CGContext) -> Void)? = nil) -> CGImage {
@@ -89,8 +81,8 @@ func write(_ image: CGImage, _ name: String, type: UTType, orientation: Int? = n
     print("wrote \(name)")
 }
 
-/// Rotates pixels 90° counter-clockwise. Stored with EXIF orientation 6 ("rotate 90° CW to display"),
-/// the photo displays upright — but a reader that ignores EXIF sees it sideways.
+/// EXIF orientation 6 means "rotate 90° CW to display", so the result stored with 6
+/// displays upright, but a reader that ignores EXIF sees it sideways.
 func rotatedCounterClockwise(_ image: CGImage) -> CGImage {
     let ctx = bitmapContext(width: image.height, height: image.width)
     // CoreGraphics is y-up, so a positive angle turns the content counter-clockwise on screen.
@@ -100,9 +92,6 @@ func rotatedCounterClockwise(_ image: CGImage) -> CGImage {
     return ctx.makeImage()!
 }
 
-// MARK: - Fixtures
-
-// 1. US grocery receipt — $, MM/DD/YYYY, TOTAL vs SUBTOTAL / TAX / CASH / CHANGE.
 let usLines: [Line] = [
     Line(left: "GREENLEAF MARKET", size: 52, bold: true, center: true),
     Line(left: "1200 Harbor Ave, Portland OR", size: 28, center: true),
@@ -124,10 +113,8 @@ let usLines: [Line] = [
 let usReceipt = receiptImage(usLines)
 write(usReceipt, "receipt-en-us.jpg", type: .jpeg)
 
-// 2. Same receipt, pixels rotated + EXIF orientation 6 — must OCR as if upright.
 write(rotatedCounterClockwise(usReceipt), "receipt-en-us-exif-rotated.jpg", type: .jpeg, orientation: 6)
 
-// 3. German bakery receipt — EUR, comma decimals with thousands, DD.MM.YYYY, SUMME vs MwSt / BAR / Rückgeld.
 let deReceipt = receiptImage([
     Line(left: "BÄCKEREI SONNENSCHEIN", size: 48, bold: true, center: true),
     Line(left: "Hauptstraße 12, 10115 Berlin", size: 28, center: true),
@@ -143,7 +130,7 @@ let deReceipt = receiptImage([
 ], height: 1250)
 write(deReceipt, "receipt-de.png", type: .png)
 
-// 4. Receipt with a QR code — exercises iOS 26 barcode detection.
+// Exercises iOS 26 barcode detection.
 let qrPayload = "RCPT-2026-11-22-0042"
 let qrReceipt = receiptImage([
     Line(left: "CORNER CAFE", size: 52, bold: true, center: true),
@@ -163,9 +150,8 @@ let qrReceipt = receiptImage([
 }
 write(qrReceipt, "receipt-qr.png", type: .png)
 
-// 5. Small in-memory sources for the data-URI and raw-base64 tests (embedded in data-uri.ts):
-//    a PNG data URI, a JPEG as raw base64 (it starts with "/9j/" — regression for sources
-//    being mistaken for absolute paths), and a one-page PDF data URI.
+// The raw JPEG base64 starts with "/9j/": a regression test for base64 sources
+// mistaken for absolute paths.
 func encoded(_ image: CGImage, type: UTType) -> String {
     let data = NSMutableData()
     let dest = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil)!
@@ -200,7 +186,7 @@ export const TINY_PDF_DATA_URI =
 """.write(to: outDir.appendingPathComponent("data-uri.ts"), atomically: true, encoding: .utf8)
 print("wrote data-uri.ts")
 
-// 6. Two-page invoice PDF (A4) with a bordered table on page 1 and the total on page 2.
+// A4, in points.
 let pdfURL = outDir.appendingPathComponent("invoice-2-pages.pdf")
 var mediaBox = CGRect(x: 0, y: 0, width: 595, height: 842)
 let pdf = CGContext(pdfURL as CFURL, mediaBox: &mediaBox, nil)!
@@ -211,7 +197,6 @@ drawLines([
     Line(left: "INVOICE INV-2026-0042", size: 16, gap: 6),
     Line(left: "Date: 22.11.2026", size: 14, gap: 4),
 ], in: pdf, width: 595, height: 842, margin: 50, top: 50)
-// Bordered 4x3 table: Item | Qty | Amount
 let rows = [["Item", "Qty", "Amount"], ["Paper A4", "10", "45,00"], ["Toner", "2", "180,50"], ["Stapler", "1", "12,15"]]
 let colX: [CGFloat] = [50, 330, 430, 545]
 let rowH: CGFloat = 32

@@ -2,15 +2,10 @@ import Foundation
 import Vision
 import DataDetection
 
-/**
- Turns Vision / DataDetection values into the plain strings sent to
- JavaScript. Every output format here is part of the public contract
- (see `DetectedDataType` and `DocumentBarcode` in NativeDocumentScanner.ts).
- */
+/** Every output string is public API: see `DetectedDataType` and `DocumentBarcode` in NativeDocumentScanner.ts. */
 @available(iOS 26.0, *)
 enum DetectedDataFormatter {
 
-    /** Type name, normalized value and currency of one data-detector match. */
     static func value(of details: DataDetector.Match.SemanticDetails)
         -> (type: String, value: String?, currency: String?) {
         switch details {
@@ -28,10 +23,10 @@ enum DetectedDataFormatter {
         case .link(let link):
             return ("link", link.url.absoluteString, nil)
         case .measurement(let measurement):
-            /* The unit is not exposed as a single value (possibleDimensions); only the number is sent. */
+            /* No single unit: Vision exposes only `possibleDimensions`. */
             return ("measurement", decimalString(Decimal(measurement.value), minimumFractionDigits: 0), nil)
         case .flightNumber(let flight):
-            /* Vision gives the number as an Int, so leading zeros (BA0123) are not preserved. */
+            /* `flightNumber` is an Int, so leading zeros (BA0123) are lost. */
             return ("flightNumber", "\(flight.airlineCode)\(flight.flightNumber)", nil)
         case .shipmentTrackingNumber(let shipment):
             return ("trackingNumber", shipment.trackingNumber, nil)
@@ -42,11 +37,7 @@ enum DetectedDataFormatter {
         }
     }
 
-    /**
-     A decimal as plain text with `.` as separator and at least
-     `minimumFractionDigits` fraction digits: 7.3 → "7.30", -12 → "-12.00".
-     Never goes through a binary floating-point value.
-     */
+    /** Never via Double: binary floating point would alter amounts. */
     static func decimalString(_ amount: Decimal, minimumFractionDigits: Int = 2) -> String {
         let plain = NSDecimalNumber(decimal: amount).stringValue  // locale-independent, no exponent
         let parts = plain.split(separator: ".", maxSplits: 1).map(String.init)
@@ -56,10 +47,6 @@ enum DetectedDataFormatter {
         return "\(parts[0]).\(padded)"
     }
 
-    /**
-     ISO 8601 without offset: `2026-11-22` for all-day matches, else
-     `2026-11-22T14:32:00`. Uses the match's time zone, else the device's.
-     */
     static func isoDate(_ date: Date, timeZone: TimeZone?, dateOnly: Bool) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone ?? .current
@@ -69,7 +56,6 @@ enum DetectedDataFormatter {
         return day + String(format: "T%02d:%02d:%02d", c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
     }
 
-    /** Stable public name of a barcode symbology (e.g. "qr", "ean13"). */
     static func name(of symbology: BarcodeSymbology) -> String {
         switch symbology {
         case .aztec: return "aztec"

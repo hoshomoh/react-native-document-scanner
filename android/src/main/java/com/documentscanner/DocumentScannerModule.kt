@@ -21,19 +21,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * The Document Scanner TurboModule:
- * - scanDocuments opens the ML Kit document scanner and processes its pages.
- * - processDocuments processes existing images and PDFs.
- */
 class DocumentScannerModule(reactContext: ReactApplicationContext) :
   NativeDocumentScannerSpec(reactContext), ActivityEventListener {
 
-  /** The scan waiting for the scanner activity. Only read or written on the UI thread. */
+  /** Only read or written on the UI thread. */
   private class PendingScan(val promise: Promise, val options: ScanOptions)
   private var pendingScan: PendingScan? = null
 
-  /** Background work. Cancelled when React tears the module down. */
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val imageProcessor = ImageProcessor(reactContext)
   private val sourceLoader = SourceLoader(reactContext)
@@ -49,10 +43,6 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
     reactApplicationContext.removeActivityEventListener(this)
     super.invalidate()
   }
-
-  /* ----------------------------------------------------------------------- */
-  /* scanDocuments                                                           */
-  /* ----------------------------------------------------------------------- */
 
   override fun scanDocuments(options: ReadableMap?, promise: Promise) {
     val scanOptions = try {
@@ -143,7 +133,6 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** Runs [block] on the UI thread with the pending scan's promise, then clears it. */
   private fun settleScan(block: Promise.() -> Unit) {
     UiThreadUtil.runOnUiThread {
       val scan = pendingScan ?: return@runOnUiThread
@@ -154,15 +143,6 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
 
   override fun onNewIntent(intent: Intent) = Unit
 
-  /* ----------------------------------------------------------------------- */
-  /* processDocuments                                                        */
-  /* ----------------------------------------------------------------------- */
-
-  /**
-   * Processes images and PDFs: one result per image and per PDF page, in input order.
-   * Every source is validated before any page is decoded, so an unreadable source
-   * fails fast; pages are then decoded and processed one at a time.
-   */
   override fun processDocuments(options: ReadableMap?, promise: Promise) {
     val processOptions = try {
       ProcessOptions(options)
@@ -194,11 +174,6 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /* ----------------------------------------------------------------------- */
-  /* Shared                                                                  */
-  /* ----------------------------------------------------------------------- */
-
-  /** Decodes, processes and frees each page of a source in turn. */
   private suspend fun processPages(source: LoadedSource, sourceIndex: Int, options: BaseOptions, into: WritableArray) {
     for (pageIndex in 0 until source.pageCount) {
       val page = withContext(Dispatchers.IO) { source.renderPage(pageIndex) }
@@ -210,10 +185,7 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /**
-   * Resolves [promise] with the result of [work], or rejects it with the matching
-   * error code. Catches Throwable so even an OutOfMemoryError settles the promise.
-   */
+  /** Catches Throwable so even an OutOfMemoryError settles the promise. */
   private suspend fun runAndSettle(promise: Promise, work: suspend () -> WritableArray) {
     try {
       promise.resolve(work())
@@ -234,5 +206,4 @@ class DocumentScannerModule(reactContext: ReactApplicationContext) :
   }
 }
 
-/** Rejects with a [ScannerError]'s code and message. */
 private fun Promise.reject(error: ScannerError) = reject(error.code, error.message)

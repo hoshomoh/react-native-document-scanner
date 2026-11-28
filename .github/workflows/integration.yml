@@ -1,8 +1,5 @@
 name: Integration
 
-# On-device integration suite (example/src/integration) against Release builds
-# of the example app, plus static checks on the Android APK. See README → Testing.
-
 on:
   pull_request:
     branches: [main]
@@ -32,7 +29,6 @@ on:
       - '.github/actions/setup/**'
   workflow_dispatch:
 
-# The jobs only read the repository.
 permissions:
   contents: read
 
@@ -61,8 +57,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      # x86_64 runs on the CI emulator; arm64-v8a is what Play users get — both are
-      # checked for 16 KB alignment.
+      # Nothing runs arm64-v8a; it is built so check-android-apk.sh checks its 16 KB alignment.
       - name: Build release APK (x86_64 + arm64-v8a)
         working-directory: example/android
         run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64,arm64-v8a --no-daemon --console=plain
@@ -129,22 +124,20 @@ jobs:
 
   ios:
     name: iOS · ${{ matrix.target }}
-    # Xcode 26+ (iOS 26 SDK) is required: the library uses RecognizeDocumentsRequest.
+    # Needs Xcode 26+ (iOS 26 SDK): the library uses RecognizeDocumentsRequest.
     runs-on: macos-26
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        # - newest runtime: V2 goes through RecognizeDocumentsRequest (iOS 26+).
-        # - iOS 18: VNRecognizeTextRequest path, and DataDetection must stay
-        #   weak-linked. Its runtime is a ~4.5 min download, so pull requests
-        #   skip it; pushes to main (every release) and manual runs include it.
+        # newest runtime: the iOS 26 V2 path.
+        # iOS 18: the VNRecognizeTextRequest path, and DataDetection must stay weak-linked.
+        # Its runtime is a ~4.5 min download, so pull requests skip it.
         target: ${{ fromJSON(github.event_name == 'pull_request' && '["newest runtime"]' || '["newest runtime", "iOS 18"]') }}
     env:
       IOS_DEVICE: ${{ matrix.target == 'iOS 18' && 'iPhone 16' || 'iPhone 17' }}
-      # Runtime name fragment for run-ios.sh; empty means the newest installed.
+      # Name fragment run-ios.sh matches; empty = newest installed.
       IOS_RUNTIME: ${{ matrix.target == 'iOS 18' && 'iOS-18' || '' }}
-      # Simulator runtime to download when the runner image lacks it.
       IOS_INSTALL_RUNTIME: ${{ matrix.target == 'iOS 18' && '18.4' || '' }}
     steps:
       - name: Checkout
@@ -178,8 +171,7 @@ jobs:
           xcodebuild -version
           xcrun simctl list runtimes
 
-      # Pods holds the pod sources and React Native's prebuilt core and
-      # dependency archives, so a hit skips those downloads.
+      # Pods also holds React Native's prebuilt core and dependency tarballs.
       - name: Cache CocoaPods
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:

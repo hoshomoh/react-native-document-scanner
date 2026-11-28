@@ -3,28 +3,19 @@ import { mean } from './scoring';
 import { collapseWhitespace, normalize } from './text';
 import type { ReceiptFieldSource, ReceiptInput } from './types';
 
-/** One visual line of the receipt. */
 export interface Line {
-  /** Display text, whitespace collapsed. */
   text: string;
-  /** `text` upper-cased with accents stripped, for keyword matching (same length as `text`). */
+  /** Same length as `text`, so ranges found in one apply to the other. */
   norm: string;
-  /** 0-based position in reading order. */
   index: number;
-  /** Indices of the input blocks that form this line (empty for plain text). */
   blockIndices: number[];
-  /** Mean OCR confidence of the line's blocks, when known. */
   ocrConfidence?: number;
-  /** Height of the tallest block (normalised), when built from blocks. */
+  /** Fraction of the page height. */
   height?: number;
-  /** Top edge (normalised), when built from blocks. */
+  /** Fraction of the page height. */
   top?: number;
 }
 
-/**
- * Turns the input into lines in reading order. Blocks are preferred — they
- * carry position, size and confidence — and plain text is the fallback.
- */
 export function buildLines(input: ReceiptInput): Line[] {
   if (typeof input === 'string') {
     return linesFromText(input);
@@ -33,7 +24,6 @@ export function buildLines(input: ReceiptInput): Line[] {
   return fromBlocks.length > 0 ? fromBlocks : linesFromText(input.text ?? '');
 }
 
-/** Where a field came from, for {@link ReceiptFieldSource}. */
 export function sourceOf(line: Line): ReceiptFieldSource {
   return {
     text: line.text,
@@ -61,19 +51,12 @@ function linesFromText(text: string): Line[] {
   return lines;
 }
 
-// ─── Rebuilding rows from block geometry ─────────────────────────────────────
-
-/** Geometry thresholds for grouping blocks into rows. */
 const LAYOUT = {
-  /** Two pieces share a row when their centres are within this share of the smaller height. */
   sameRowCenterDistance: 0.5,
-  /** Pieces of one row sit side by side; OCR boxes may overlap by up to this share of the narrower box. */
   maxSideBySideOverlap: 0.3,
-  /** Only this many of the latest rows can still be on the same visual line. */
   rowsToCompare: 4,
 } as const;
 
-/** One text line of one block, with its frame. */
 interface Piece {
   text: string;
   blockIndex: number;
@@ -112,7 +95,7 @@ function linesFromBlocks(blocks: readonly TextBlock[]): Line[] {
     .map((row, index) => rowToLine(row, index));
 }
 
-/** Multi-line blocks (iOS 26 paragraphs) become one piece per text line, sharing the height evenly. */
+/** iOS 26 blocks are paragraphs of several lines. */
 function splitIntoPieces(blocks: readonly TextBlock[]): Piece[] {
   const pieces: Piece[] = [];
   blocks.forEach((block, blockIndex) => {
@@ -154,7 +137,6 @@ function findRowFor(piece: Piece, rows: readonly Row[]): Row | undefined {
   return undefined;
 }
 
-/** True when two pieces overlap horizontally too much to be side by side. */
 function stacked(a: Piece, b: Piece): boolean {
   const overlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   return overlap > LAYOUT.maxSideBySideOverlap * Math.min(a.width, b.width);

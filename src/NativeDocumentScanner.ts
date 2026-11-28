@@ -1,107 +1,75 @@
 import { TurboModuleRegistry, type TurboModule } from 'react-native';
 
-/*
- * Codegen note: string-literal unions are not allowed in this file (React Native
- * Codegen rejects them), so every closed set of strings is a string enum.
- * Option interfaces list their fields explicitly instead of using `extends`,
- * because Codegen only generates struct fields declared directly on an interface.
- */
-
-/** Available image filters for post-processing. */
 export enum FilterType {
-  /** No filter (original colors). Default. */
   COLOR = 'color',
-  /** Desaturates the image. */
   GRAYSCALE = 'grayscale',
-  /** High-contrast black & white (best for OCR). */
   MONOCHROME = 'monochrome',
-  /** Reduces image noise (improves OCR on noisy photos). */
   DENOISE = 'denoise',
-  /** Enhances edge clarity (improves OCR on blurry text). */
   SHARPEN = 'sharpen',
-  /** Full pipeline: denoise → sharpen → monochrome (best OCR accuracy). */
+  /** Denoise → sharpen → monochrome. */
   OCR_OPTIMIZED = 'ocrOptimized',
 }
 
-/** Available output image formats. */
 export enum FormatType {
-  /** JPEG format (smaller file size). Default. */
   JPG = 'jpg',
-  /** PNG format (lossless). */
   PNG = 'png',
 }
 
-/** Platform that generated a ScanResult. */
 export enum Platform {
   IOS = 'ios',
   ANDROID = 'android',
 }
 
-/** OCR engine used to produce a ScanResult. */
 export enum OcrEngine {
-  /** iOS 26+ native document understanding (V2). */
+  /** iOS 26+ with `textVersion` 2. */
   RECOGNIZE_DOCUMENTS_REQUEST = 'RecognizeDocumentsRequest',
-  /** Apple Vision text request (V1 or V2 on iOS < 26). */
+  /** iOS: V1, or V2 before iOS 26. */
   VN_RECOGNIZE_TEXT_REQUEST = 'VNRecognizeTextRequest',
-  /** Android ML Kit Text Recognition (V1 or V2). */
   ML_KIT = 'MLKit',
-  /** OCR was not performed (`includeText` was false). */
+  /** `includeText` was false. */
   NONE = 'none',
 }
 
-/**
- * Android ML Kit document scanner UI mode. Ignored on iOS, where VisionKit's
- * document camera has a single mode.
- */
 export enum ScannerMode {
-  /** Full flow: capture, crop, filters, ML-powered cleanup (stain/finger removal). Default. */
+  /** Adds ML image cleaning (stains, fingers) to `BASE_WITH_FILTER`. */
   FULL = 'full',
-  /** Capture, crop and filters, without ML-powered image cleanup. */
+  /** Adds filters to `BASE`. */
   BASE_WITH_FILTER = 'baseWithFilter',
-  /** Capture and crop only. */
+  /** Crop, rotate and reorder pages only. */
   BASE = 'base',
 }
 
-/**
- * Error codes used when a promise from this module rejects. Read it from
- * `error.code`. The same codes are used on iOS and Android.
- */
+/** Same on iOS and Android. */
 export enum ScannerErrorCode {
-  /** The user closed the scanner without saving. */
   CANCELED = 'CANCELED',
-  /** The device or OS cannot run the document scanner (e.g. the iOS Simulator). */
   NOT_SUPPORTED = 'NOT_SUPPORTED',
-  /** The options were invalid (e.g. an empty `images` array). */
+  /** E.g. an empty `images` array. */
   CONFIGURATION_ERROR = 'CONFIGURATION_ERROR',
-  /** A source in `processDocuments({ images })` could not be read. The message names its index. */
+  /** The message names the failing `images` index. */
   INVALID_SOURCE = 'INVALID_SOURCE',
-  /** Anything else that failed at runtime (including a second scan while one is open). */
+  /** Includes a second scan while one is open. */
   OPERATION_FAILED = 'OPERATION_FAILED',
 }
 
-/** Kind of value found by the iOS 26+ data detector. */
 export enum DetectedDataType {
-  /** A date or date-time. `value` is ISO 8601 (`2026-11-22` or `2026-11-22T14:32:00`). */
+  /** `value`: ISO 8601 without offset, `2026-11-22` or `2026-11-22T14:32:00`. */
   DATE = 'date',
-  /** An amount of money. `value` is a decimal string (`46.20`), `currency` the ISO 4217 code. */
+  /** `value`: decimal string, e.g. `46.20`. */
   MONEY = 'money',
   PHONE_NUMBER = 'phoneNumber',
   EMAIL_ADDRESS = 'emailAddress',
   POSTAL_ADDRESS = 'postalAddress',
-  /** A URL. `value` is the absolute URL. */
+  /** `value`: absolute URL. */
   LINK = 'link',
   MEASUREMENT = 'measurement',
   FLIGHT_NUMBER = 'flightNumber',
   TRACKING_NUMBER = 'trackingNumber',
   PAYMENT_IDENTIFIER = 'paymentIdentifier',
-  /** A kind added by a newer OS that this version of the library does not map yet. */
+  /** A kind from a newer OS that this library does not map yet. */
   OTHER = 'other',
 }
 
-/**
- * A normalized rectangle. Coordinates are in [0, 1] relative to the image,
- * with (0, 0) at the top-left on both platforms.
- */
+/** Coordinates in [0, 1] of the image, origin top-left on both platforms. */
 export interface Frame {
   x: number;
   y: number;
@@ -109,89 +77,67 @@ export interface Frame {
   height: number;
 }
 
-/**
- * Represents a discrete block of text recognized by the OCR engine.
- * Useful for mapping text to specific regions on the image.
- */
 export interface TextBlock {
-  /** The text content within the block. */
   text: string;
-  /** The normalized bounding box of the text (top-left origin). */
   frame: Frame;
-  /**
-   * OCR confidence score (0.0 to 1.0).
-   * Higher values indicate more reliable recognition.
-   * Useful for LLM post-processing to weight or filter results.
-   */
+  /** 0–1. */
   confidence?: number;
 }
 
-/** One cell of a table detected on the page (iOS 26+). */
 export interface DocumentTableCell {
   text: string;
-  /** 0-based row of the cell's top-left corner. */
+  /** A spanning cell's first row. */
   row: number;
-  /** 0-based column of the cell's top-left corner. */
+  /** A spanning cell's first column. */
   column: number;
-  /** Number of rows the cell spans (1 for a normal cell). */
   rowSpan: number;
-  /** Number of columns the cell spans (1 for a normal cell). */
   columnSpan: number;
   frame: Frame;
 }
 
-/** A table detected on the page (iOS 26+). Receipts' item lists are often detected as tables. */
 export interface DocumentTable {
   frame: Frame;
   rowCount: number;
   columnCount: number;
-  /** Cells in reading order (row by row). A spanning cell appears once. */
+  /** Row by row; a spanning cell appears once. */
   cells: DocumentTableCell[];
 }
 
-/** One item of a list detected on the page (iOS 26+). */
 export interface DocumentListItem {
-  /** The item's text without its marker. */
   text: string;
-  /** The marker as printed, e.g. `•`, `-`, `1.`, `a)`. Empty when none. */
   marker: string;
   frame: Frame;
 }
 
-/** A bulleted or numbered list detected on the page (iOS 26+). */
 export interface DocumentList {
   frame: Frame;
   items: DocumentListItem[];
 }
 
-/** A barcode or QR code detected on the page (iOS 26+). */
 export interface DocumentBarcode {
-  /** Decoded payload, when it is text. */
+  /** Absent when the payload is not text. */
   payload?: string;
-  /** Vision symbology name, e.g. `qr`, `ean13`, `code128`, `pdf417`. */
+  /** E.g. `qr`, `ean13`, `code128`, `pdf417`. */
   symbology: string;
   frame: Frame;
 }
 
-/** A semantic value found in the page text by the data detector (iOS 26+). */
 export interface DetectedData {
   type: DetectedDataType;
-  /** The matched text as printed on the page. */
+  /** As printed on the page. */
   text: string;
-  /** Normalized value — see `DetectedDataType` for the format of each type. */
+  /** Normalized; format per `DetectedDataType`. */
   value?: string;
-  /** ISO 4217 code for `MONEY` matches. */
+  /** ISO 4217, for `MONEY`. */
   currency?: string;
   frame: Frame;
 }
 
 /**
- * Document structure from iOS 26+ `RecognizeDocumentsRequest`.
  * Only present when `includeStructure` is true, `textVersion` is 2 and the
  * device runs iOS 26 or later. Never present on Android.
  */
 export interface DocumentStructure {
-  /** The document's title, when Vision detects one. */
   title?: string;
   tables: DocumentTable[];
   lists: DocumentList[];
@@ -199,183 +145,120 @@ export interface DocumentStructure {
   detectedData: DetectedData[];
 }
 
-/**
- * Describes the OCR engine and configuration used to produce a ScanResult.
- * Pass the parent `ScanResult` directly to `reconstructText` — it reads
- * `metadata` internally to select the right reconstruction strategy.
- */
 export interface ScanMetadata {
-  /** Platform that generated this result. */
   platform: Platform;
-  /** OCR engine version that was requested (1 = Raw, 2 = Heuristic). */
+  /** As requested; `ocrEngine` shows what actually ran. */
   textVersion: number;
-  /** Image filter applied before OCR. */
   filter: FilterType;
-  /** The specific OCR engine used. */
   ocrEngine: OcrEngine;
 }
 
 /**
- * The result for a single page.
- *
- * `scanDocuments` returns one result per scanned page. `processDocuments`
- * returns one result per image, and one result per page for each PDF, in
- * input order — use `sourceIndex` and `pageIndex` to map back.
+ * One page. `processDocuments` returns one result per image and per PDF page,
+ * in input order.
  */
 export interface ScanResult {
   /**
-   * Local `file://` URI of the processed page image, in the app's cache or
-   * temporary directory. The app owns the file: copy it somewhere permanent
-   * or delete it when done.
+   * `file://` URI in the app's cache or temporary directory. The app owns the
+   * file: move it or delete it.
    */
   uri: string;
-  /** MIME type of the file at `uri`: `image/jpeg` or `image/png`. */
+  /** `image/jpeg` or `image/png`. */
   mimeType: string;
-  /** Size of the file at `uri`, in bytes. */
+  /** Bytes. */
   size: number;
-  /** Width of the page image, in pixels. */
+  /** Pixels. */
   width: number;
-  /** Height of the page image, in pixels. */
+  /** Pixels. */
   height: number;
-  /** Index of the source in `processDocuments({ images })`, or of the scanned page. */
+  /** Index into `images`; for `scanDocuments`, the page number. */
   sourceIndex: number;
   /** 0-based page number within the source: the PDF page, otherwise 0. */
   pageIndex: number;
-  /** The output file as base64 (with `includeBase64`). */
   base64?: string;
-  /** The full text of the page (with `includeText`). V2 preserves the visual layout. */
   text?: string;
-  /** Text blocks in reading order (with `includeText`). */
   blocks?: TextBlock[];
-  /** iOS 26+ document structure (with `includeStructure`). */
   structure?: DocumentStructure;
-  /** Platform, engine, filter and version used to produce this result. */
   metadata: ScanMetadata;
 }
 
 /*
  * ScanOptions and ProcessOptions repeat their shared fields because Codegen
- * only generates struct fields declared directly on an interface.
+ * only generates struct fields declared directly on an interface. Shared
+ * fields are documented on ScanOptions.
  */
 
-/** Options for `scanDocuments`. */
 export interface ScanOptions {
   /**
-   * Pages to keep, 1–100. 0 or absent = all pages. Android passes it to ML Kit's
-   * page limit; iOS keeps the first N pages (VisionKit has no limit option).
+   * 1–100; 0 or absent = all. iOS keeps the first N pages (VisionKit has no
+   * limit option); Android passes it to ML Kit's page limit.
    */
   maxPageCount?: number;
-  /** Android only. ML Kit scanner UI mode. Default `ScannerMode.FULL`. */
+  /** Android only. Default `ScannerMode.FULL`. */
   scannerMode?: ScannerMode;
-  /** Android only. Lets the user import a photo from the gallery inside the scanner. Default true. */
+  /** Android only. Default true. */
   galleryImportAllowed?: boolean;
-  /** Run OCR and return `text` / `blocks`. Default false. */
+  /** Default false. */
   includeText?: boolean;
-  /** JPEG quality, 0.1–1.0 (lower values are raised to 0.1). Default 1.0. */
+  /** 0.1–1.0 (lower values are raised to 0.1). Default 1.0. */
   quality?: number;
-  /** Output file format. Default `FormatType.JPG`. */
+  /** Default `FormatType.JPG`. */
   format?: FormatType;
-  /**
-   * Filter applied before saving and OCR. Default `FilterType.COLOR` (none).
-   * `OCR_OPTIMIZED` (denoise → sharpen → monochrome) helps with phone photos.
-   */
+  /** Applied to the saved file and before OCR. Default `FilterType.COLOR` (none). */
   filter?: FilterType;
-  /** Also return the output file as base64. Default false. */
+  /** Default false. */
   includeBase64?: boolean;
-  /** Version of the text recognizer: 1 = raw platform output, 2 = layout-preserving. Default 2. */
+  /** 1 = raw platform output, 2 = layout-preserving. Default 2. */
   textVersion?: number;
   /**
-   * iOS only. BCP 47 languages to recognize, in priority order (e.g. `['de-DE', 'en-US']`;
-   * `'de'` matches `de-DE`). Turns off automatic language detection. An unsupported
-   * language rejects with `CONFIGURATION_ERROR`. Android's bundled model reads all
-   * Latin-script languages and ignores this.
+   * iOS only. BCP 47, in priority order; `'de'` matches `de-DE`. Turns off
+   * automatic language detection. An unsupported language rejects with
+   * `CONFIGURATION_ERROR`. Android reads all Latin-script languages.
    */
   recognitionLanguages?: string[];
-  /**
-   * iOS only. Extra words (shop names, product codes) to prefer during recognition.
-   * Vision applies them only when language correction is on — see `languageCorrection`.
-   */
+  /** iOS only. Vision ignores them unless `languageCorrection` is on. */
   customWords?: string[];
   /**
-   * iOS only. Vision's language correction. Default: on for V1, off for V2
-   * (correction can merge receipt columns and alter numbers).
+   * iOS only. Default: on for V1, off for V2 (correction can merge receipt
+   * columns and alter numbers).
    */
   languageCorrection?: boolean;
-  /** iOS 26+ only. Adds `structure` (tables, lists, barcodes, detected data). Default false. */
+  /** iOS 26+ only. Default false. */
   includeStructure?: boolean;
 }
 
-/** Options for `processDocuments`. */
 export interface ProcessOptions {
   /**
-   * Sources to process, in order. Each can be:
+   * Each source can be:
    * - A `file://` URI, or an absolute path to an existing file — an image or a PDF.
-   * - Android: a `content://` URI (photo picker, document picker, MediaStore) or
-   *   an `android.resource://` URI.
+   * - Android: a `content://` or `android.resource://` URI.
    * - A base64 data URI (`data:image/jpeg;base64,…`, `data:application/pdf;base64,…`)
    *   or a raw base64 string.
    *
-   * Not accepted (rejected with `INVALID_SOURCE`): remote URLs and any other
-   * URI scheme — nothing is ever downloaded — and iOS Photos `ph://`
-   * identifiers (pickers such as expo-image-picker return a copied `file://`
-   * URI; pass that). PDFs are detected from their content, not the extension.
+   * Rejected with `INVALID_SOURCE`: remote URLs and any other URI scheme
+   * (nothing is downloaded), and iOS Photos `ph://` identifiers (pass the
+   * `file://` URI your picker returns). PDFs are detected from their content,
+   * not the extension.
    */
   images: string[];
   /** Pages rendered from each PDF, 1–100. 0 or absent = all pages (up to 100). */
   maxPageCount?: number;
-  /** Run OCR and return `text` / `blocks`. Default true. */
+  /** Default true. */
   includeText?: boolean;
-  /** JPEG quality, 0.1–1.0 (lower values are raised to 0.1). Default 1.0. */
   quality?: number;
-  /** Output file format. Default `FormatType.JPG`. */
   format?: FormatType;
-  /**
-   * Filter applied before saving and OCR. Default `FilterType.COLOR` (none).
-   * `OCR_OPTIMIZED` (denoise → sharpen → monochrome) helps with phone photos.
-   */
   filter?: FilterType;
-  /** Also return the output file as base64. Default false. */
   includeBase64?: boolean;
-  /** Version of the text recognizer: 1 = raw platform output, 2 = layout-preserving. Default 2. */
   textVersion?: number;
-  /**
-   * iOS only. BCP 47 languages to recognize, in priority order (e.g. `['de-DE', 'en-US']`;
-   * `'de'` matches `de-DE`). Turns off automatic language detection. An unsupported
-   * language rejects with `CONFIGURATION_ERROR`. Android's bundled model reads all
-   * Latin-script languages and ignores this.
-   */
   recognitionLanguages?: string[];
-  /**
-   * iOS only. Extra words (shop names, product codes) to prefer during recognition.
-   * Vision applies them only when language correction is on — see `languageCorrection`.
-   */
   customWords?: string[];
-  /**
-   * iOS only. Vision's language correction. Default: on for V1, off for V2
-   * (correction can merge receipt columns and alter numbers).
-   */
   languageCorrection?: boolean;
-  /** iOS 26+ only. Adds `structure` (tables, lists, barcodes, detected data). Default false. */
   includeStructure?: boolean;
 }
 
-/**
- * TurboModule Specification for the Document Scanner.
- */
 export interface Spec extends TurboModule {
-  /**
-   * Opens the native document scanner UI.
-   * @param options Configuration options.
-   * @returns A Promise resolving to one ScanResult per page. Rejects with
-   * `ScannerErrorCode.CANCELED` when the user closes the scanner.
-   */
   scanDocuments(options?: ScanOptions): Promise<ScanResult[]>;
 
-  /**
-   * Processes existing images and PDFs without opening the camera UI.
-   * @param options Configuration including the sources.
-   * @returns A Promise resolving to one ScanResult per image / PDF page.
-   */
   processDocuments(options: ProcessOptions): Promise<ScanResult[]>;
 }
 

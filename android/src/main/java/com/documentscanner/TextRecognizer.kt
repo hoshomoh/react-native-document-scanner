@@ -8,20 +8,10 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
-/**
- * On-device OCR with ML Kit Text Recognition (Latin script).
- * Delegates layout handling to [TextRecognizerV1] (raw) or [TextRecognizerV2] (line clustering).
- */
 object TextRecognizer {
-    /** One client for the process lifetime; ML Kit clients are thread-safe. */
     private val client by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
-    /**
-     * Recognizes text in an upright bitmap.
-     * @return a map with "text" and "blocks".
-     * @throws ScannerException with OPERATION_FAILED if ML Kit fails — e.g. the
-     *   unbundled model is still downloading — instead of reporting an empty page.
-     */
+    /** Fails rather than reporting an empty page, e.g. while the unbundled model is still downloading. */
     suspend fun recognize(bitmap: Bitmap, version: Int): WritableMap {
         val text = try {
             client.process(InputImage.fromBitmap(bitmap, 0)).await()
@@ -37,5 +27,4 @@ object TextRecognizer {
     }
 }
 
-/** Pixel value as a fraction of [dimension]; 0 when the dimension is not positive. */
 internal fun normalized(value: Double, dimension: Double): Double = if (dimension > 0) value / dimension else 0.0

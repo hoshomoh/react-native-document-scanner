@@ -1,60 +1,38 @@
 import { currencyTouching, type CurrencyMention } from './currency';
 import { blankOut, type Range } from './text';
 
-/** A money amount found on a line. */
 export interface Amount {
-  /** Decimal string without sign or thousands separators: `"1234.56"`, or `"1200"` for integers. */
+  /** No sign or thousands separators: `"1234.56"`, or `"1200"` for integers. */
   value: string;
-  /** Printed as negative: `-12.00`, `(12.00)`, `12.00-`, `12.00 CR`. */
   negative: boolean;
-  /** False for integer amounts (only accepted next to a currency). */
   hasDecimals: boolean;
-  /** Currency printed directly next to the amount. */
   currency?: CurrencyMention;
-  /**
-   * The right-hand side of arithmetic (`3 x 4.00`, `12,00 - 2,00`): a
-   * factor or term, not a line total.
-   */
   isOperand: boolean;
   start: number;
   end: number;
 }
 
-/**
- * A decimal amount: optional thousands groups (`.`, `,`, `'` or space), a
- * decimal mark (`.` or `,`; OCR sometimes adds a space after it) and exactly
- * two decimals. Not followed by another digit, `%`, or another decimal
- * group (`1.23,45` and `12.00.50` are malformed, not amounts).
- */
+/** OCR sometimes puts a space after the decimal mark. */
 const DECIMAL =
   /(?<![\d.,'])(\d{1,3}(?:([.,' ])\d{3})(?:\2\d{3})*|\d+)([.,]) ?(\d{2})(?![\d%]|[.,]\d)/g;
-/** An integer amount — only kept when a currency is printed next to it. */
 const INTEGER =
   /(?<![\d.,'])(\d{1,3}(?:([.,' ])\d{3})(?:\2\d{3})*|\d+)(?![\d%]|[.,] ?\d)/g;
-/** Percentages (`19%`, `19,00 %`, `% 8`), blanked out before reading amounts. */
 const PERCENT = /(?<![\d.,])\d+(?:[.,]\d+)? ?%|% ?\d+(?:[.,]\d+)?/g;
 
 const MINUS = '[-−–]';
 const SYMBOL = '[$€£₦₺¥₹]';
-/** A sign before the digits: "-12.00", "- 12.00", "-$12.00", "$-12.00". Group 1 is what precedes the sign. */
 const SIGN_BEFORE = new RegExp(
   `(\\S?)\\s*${MINUS}\\s?(?:${SYMBOL}\\s?)?$|(\\S?)\\s*${SYMBOL}\\s?${MINUS}$`
 );
-/** A trailing minus at the end of the line or before a 1–2 letter tax code ("0,25-", "0,25- A"). */
+/** The letters after a trailing minus are a tax code (`0,25- A`). */
 const SIGN_AFTER = new RegExp(
   `^\\s?${MINUS}(?=\\s*$|\\s+[A-Z*]{1,2}(?:\\s|$))`
 );
 const CREDIT_AFTER = /^\s?CR(?![A-Z])/;
 const OPEN_BRACKET_BEFORE = new RegExp(`\\(\\s?(?:${SYMBOL}\\s?)?$`);
 const CLOSE_BRACKET_AFTER = /^\s?\)/;
-/** "4.00" in "3 x 4.00", "2,00" in "12,00 - 2,00". */
 const OPERATOR_BEFORE = new RegExp(`\\d\\s*(?:${MINUS}|[+x×*/])\\s*$`, 'i');
 
-/**
- * Finds the money amounts on a normalised line.
- * @param norm     The normalised line.
- * @param ignored  Ranges already read as dates or times.
- */
 export function findAmounts(norm: string, ignored: readonly Range[]): Amount[] {
   const text = blankOut(norm, ignored).replace(PERCENT, (s) =>
     ' '.repeat(s.length)
@@ -64,7 +42,7 @@ export function findAmounts(norm: string, ignored: readonly Range[]): Amount[] {
   return [...decimals, ...integers].sort((a, b) => a.start - b.start);
 }
 
-/** Compares two non-negative decimal strings without floating point. */
+/** Both must be unsigned. */
 export function compareDecimal(a: string, b: string): number {
   const [aInt = '0', aFrac = ''] = a.split('.');
   const [bInt = '0', bFrac = ''] = b.split('.');
@@ -79,12 +57,10 @@ export function compareDecimal(a: string, b: string): number {
   return fa === fb ? 0 : fa < fb ? -1 : 1;
 }
 
-/** True for `0`, `0.00`, … */
 export function isZero(value: string): boolean {
   return /^0+(\.0+)?$/.test(value);
 }
 
-/** The amount as a signed decimal string (`"-12.00"` for a refund). */
 export function signedValue(amount: Amount): string {
   return amount.negative ? `-${amount.value}` : amount.value;
 }
@@ -149,7 +125,7 @@ function describe(
 
 function isNegative(before: string, after: string): boolean {
   const sign = SIGN_BEFORE.exec(before);
-  // A minus right after another number is subtraction, not a sign.
+  // A minus right after a number is subtraction.
   const signedBefore = sign !== null && !/\d/.test(sign[1] ?? sign[2] ?? '');
   const bracketed =
     OPEN_BRACKET_BEFORE.test(before) && CLOSE_BRACKET_AFTER.test(after);
@@ -161,7 +137,6 @@ function isNegative(before: string, after: string): boolean {
   );
 }
 
-/** Strips thousands separators and leading zeros from an integer part. */
 function digitsOnly(integerPart: string): string {
   return integerPart.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 }

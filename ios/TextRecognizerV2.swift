@@ -2,14 +2,10 @@ import Foundation
 import Vision
 import UIKit
 
-/**
- Version 2: Heuristic Enhanced (Line Clustering for Layout Preservation)
- */
 enum TextRecognizerV2 {
 
     static func recognize(_ observations: [VNRecognizedTextObservation]) -> (text: String, blocks: [TextBlock]) {
 
-        /* 1. LineCluster Strategy */
         struct LineCluster {
             var observations: [VNRecognizedTextObservation]
             var unionBoundingBox: CGRect
@@ -35,10 +31,7 @@ enum TextRecognizerV2 {
             }
         }
 
-        /*
-         Sort observations top-to-bottom for clustering.
-         In RAW Vision space, higher on page means BIGGER Y.
-         */
+        /* Top to bottom: Vision's y grows upwards. */
         let sortedObservations = observations.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
         var clusters: [LineCluster] = []
 
@@ -54,12 +47,12 @@ enum TextRecognizerV2 {
             for (index, cluster) in clusters.enumerated() {
                 let clusterBox = cluster.unionBoundingBox
 
-                /* Heuristic: Height Compatibility — use median height, not union bbox height */
+                /* Median, not union-box, height: the union grows with every merge. */
                 let minH = min(cluster.medianHeight, obsHeight)
                 let maxH = max(cluster.medianHeight, obsHeight)
                 if (minH / maxH) < OCRConfiguration.heightCompatibilityThreshold { continue }
 
-                /* Heuristic: Overlap & Centerline — use median centerY, not union bbox midY */
+                /* Median centre, not the union box's, for the same reason. */
                 let intersection = clusterBox.intersection(obsBox)
                 let overlapHeight = max(0, intersection.height)
                 let overlapRatio = overlapHeight / minH
@@ -71,7 +64,6 @@ enum TextRecognizerV2 {
                 let isCenterClose = centerDistance <= (OCRConfiguration.centerlineDistanceFactor * typicalLineHeight)
 
                 if (isOverlapGood || isCenterClose) {
-                    /* Heuristic: Adaptive Cluster Growth Constraint */
                     let intersectX = max(0, min(clusterBox.maxX, obsBox.maxX) - max(clusterBox.minX, obsBox.minX))
                     let isStacked = intersectX > 0
 
@@ -79,7 +71,6 @@ enum TextRecognizerV2 {
 
                     let newUnion = clusterBox.union(obsBox)
                     if newUnion.height <= (CGFloat(growthLimit) * typicalLineHeight) {
-                        /* Score this cluster */
                         if overlapRatio > bestOverlapRatio {
                             bestOverlapRatio = overlapRatio
                             bestCenterDistance = centerDistance
@@ -107,18 +98,12 @@ enum TextRecognizerV2 {
             }
         }
 
-        /*
-         Sort clusters top-to-bottom for final output.
-         In RAW Vision space, higher on page means BIGGER Y.
-         */
         clusters.sort { $0.unionBoundingBox.midY > $1.unionBoundingBox.midY }
 
-        /* 2. Column Reconstruction (Adaptive Spacing) + Cluster-Based Blocks */
         var structuredText = ""
         var clusterBlocks: [TextBlock] = []
 
         for cluster in clusters {
-            /* Sort line elements left-to-right */
             let lineObs = cluster.observations.sorted { $0.boundingBox.origin.x < $1.boundingBox.origin.x }
             let medianH = cluster.medianHeight
 
@@ -133,7 +118,6 @@ enum TextRecognizerV2 {
 
                 if index > 0 {
                     let gap = xStart - lastXEnd
-                    /* Spacing Heuristic */
                     if gap > (medianH * CGFloat(OCRConfiguration.adaptiveSpacingFactor)) {
                         let spaceWidth = medianH * CGFloat(OCRConfiguration.spaceWidthFactor)
                         let spaces = max(1, Int(gap / spaceWidth))
@@ -149,7 +133,6 @@ enum TextRecognizerV2 {
 
             structuredText += lineString + "\n"
 
-            /* Build one block per cluster (line-level, aligned with text output) */
             let avgConfidence = confidences.isEmpty ? nil : confidences.reduce(0.0, +) / Double(confidences.count)
             clusterBlocks.append(TextBlock(
                 text: lineString,

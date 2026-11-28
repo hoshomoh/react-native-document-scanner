@@ -10,7 +10,6 @@ import { TESTS } from './tests';
 
 const COLORS = { pass: '#1a7f37', fail: '#cf222e', skip: '#6e7781' } as const;
 
-/** Runs the suite and collects outcomes as they arrive. */
 function useTestRun(context: TestContext) {
   const [outcomes, setOutcomes] = React.useState<TestOutcome[]>([]);
   const [done, setDone] = React.useState(false);
@@ -34,11 +33,6 @@ function useTestRun(context: TestContext) {
   return { outcomes, done };
 }
 
-/**
- * Runs the on-device integration suite as soon as it mounts and lists the outcomes.
- * Opened by the CI launcher (see ./launch.ts) or the "Run integration tests" button.
- * Back appears once the run has finished, so a run is never left half-shown.
- */
 export function IntegrationScreen({
   context,
   onClose,

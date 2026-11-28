@@ -18,17 +18,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/**
- * A validated input to processDocuments. Nothing is decoded until [renderPage]
- * is called, so only one page bitmap needs to be in memory at a time.
- */
+/** Nothing is decoded until [renderPage], so only one page bitmap is in memory at a time. */
 sealed class LoadedSource : AutoCloseable {
     abstract val pageCount: Int
 
-    /** Decodes or renders one upright page. The caller owns (and should recycle) the bitmap. */
+    /** Returns an upright page; the caller recycles it. */
     abstract fun renderPage(pageIndex: Int): Bitmap
 
-    /** An image file, decoded on demand with its EXIF orientation applied. */
     class Image(private val file: SourceFile, private val width: Int, private val height: Int) : LoadedSource() {
         override val pageCount = 1
 
@@ -42,7 +38,6 @@ sealed class LoadedSource : AutoCloseable {
         override fun close() = file.release()
     }
 
-    /** A PDF opened with [PdfRenderer]; pages are rendered one at a time. */
     class Pdf(private val file: SourceFile, private val renderer: PdfRenderer, maxPages: Int) : LoadedSource() {
         override val pageCount = min(renderer.pageCount, maxPages)
 
@@ -54,7 +49,7 @@ sealed class LoadedSource : AutoCloseable {
                     max(1, (page.height * scale).roundToInt()),
                     Bitmap.Config.ARGB_8888
                 )
-                // PDF pages are transparent by default; receipts expect paper-white.
+                // render() does not fill the background.
                 bitmap.eraseColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap
@@ -67,23 +62,19 @@ sealed class LoadedSource : AutoCloseable {
     }
 
     companion object {
-        /** Images are downsampled (by powers of two) until they fit this many pixels (~24 MP). */
         const val MAX_IMAGE_PIXELS = 24_000_000L
 
-        /** PDF pages render at 300 dpi (PDF units are 1/72 inch)… */
+        /** PDF points are 1/72 inch. */
         const val PDF_RENDER_DPI_SCALE = 300f / 72f
 
-        /** …unless that exceeds this many pixels per page (~16 MP). */
         const val MAX_PDF_PAGE_PIXELS = 16_000_000f
 
-        /** Smallest power-of-two sample size that brings width×height within [MAX_IMAGE_PIXELS]. */
         fun sampleSizeFor(width: Int, height: Int): Int {
             var sampleSize = 1
             while ((width.toLong() / sampleSize) * (height.toLong() / sampleSize) > MAX_IMAGE_PIXELS) sampleSize *= 2
             return sampleSize
         }
 
-        /** Scale from PDF points to pixels: 300 dpi, capped by the per-page pixel budget. */
         fun pdfRenderScale(pageWidthPoints: Int, pageHeightPoints: Int): Float {
             val area = max(1, pageWidthPoints).toFloat() * max(1, pageHeightPoints).toFloat()
             return min(PDF_RENDER_DPI_SCALE, sqrt(MAX_PDF_PAGE_PIXELS / area))
@@ -97,7 +88,6 @@ sealed class LoadedSource : AutoCloseable {
                 ExifInterface.ORIENTATION_NORMAL
             }
 
-        /** Returns an upright bitmap for all eight EXIF orientations, recycling the original when copied. */
         private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
             val matrix = Matrix()
             when (orientation) {
@@ -117,27 +107,14 @@ sealed class LoadedSource : AutoCloseable {
     }
 }
 
-/** A local file holding a source's bytes; [isTemporary] files are deleted on [release]. */
 class SourceFile(val file: File, private val isTemporary: Boolean) {
     fun release() {
         if (isTemporary) file.delete()
     }
 }
 
-/**
- * Opens processDocuments sources — `file://` URIs and absolute paths, `content://`
- * and `android.resource://` URIs, base64 data URIs and raw base64 — each either
- * an image or a PDF (detected from its content).
- *
- * Every source is read exactly once: anything that is not already a local file
- * is copied to a private temporary file, and all checks and decoding use that file.
- */
 class SourceLoader(private val context: Context) {
 
-    /**
-     * Validates one source without decoding it.
-     * @throws ScannerException with [ScannerError.InvalidSource] if it cannot be used.
-     */
     fun open(source: String?, index: Int, maxPdfPages: Int): LoadedSource {
         if (source == null) throw invalid(index, "Source is not a string")
 
@@ -159,10 +136,6 @@ class SourceLoader(private val context: Context) {
             throw if (e is ScannerException) e else invalid(index, "Cannot read the source (${e.javaClass.simpleName})")
         }
     }
-
-    /* ------------------------------------------------------------------- */
-    /* Reading the source into a local file                                */
-    /* ------------------------------------------------------------------- */
 
     private fun materialize(source: String, index: Int): SourceFile = when {
         source.startsWith("data:") -> copyToTempFile(decodeDataUri(source, index))
@@ -197,7 +170,6 @@ class SourceLoader(private val context: Context) {
         context.contentResolver.openInputStream(Uri.parse(source))
             ?: throw IllegalStateException("ContentResolver returned no stream")
 
-    /** Copies a stream into a private temp file, deleting the partial file if the copy fails. */
     private fun copyToTempFile(input: InputStream): SourceFile {
         val file = File(context.cacheDir, "docscanner_source_${UUID.randomUUID()}")
         try {
@@ -209,11 +181,7 @@ class SourceLoader(private val context: Context) {
         return SourceFile(file, isTemporary = true)
     }
 
-    /* ------------------------------------------------------------------- */
-    /* Validating                                                          */
-    /* ------------------------------------------------------------------- */
-
-    /** PDF readers accept the `%PDF` signature anywhere in the first 1024 bytes. */
+    /** PdfRenderer (PDFium) finds the `%PDF` signature anywhere in the first 1024 bytes. */
     private fun hasPdfHeader(file: File): Boolean {
         val head = ByteArray(PDF_HEADER_SEARCH_BYTES)
         val length = file.inputStream().use { it.read(head) }
