@@ -73,9 +73,17 @@ jobs:
 
       - name: Setup
         uses: ./.github/actions/setup
+        with:
+          registry-url: 'https://registry.npmjs.org'
+          scope: '@hoshomoh'
 
       - name: Build
         run: yarn build
 
+      # Trusted publishing (OIDC) needs npm >= 11.5.1; Node 22 ships npm 10.
+      - name: Update npm for trusted publishing
+        run: npm install -g npm@^11.5.1
+
+      # Authenticates with OIDC (no token) and adds provenance automatically.
       - name: Publish to npm
-        run: npm publish --access public --provenance
+        run: npm publish --access public

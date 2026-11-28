@@ -1,109 +1,94 @@
 package com.documentscanner
 
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.ReadableType
+
+/** True when the map has `key` with a non-null value (JS `undefined` and `null` both count as absent). */
+private fun ReadableMap?.has(key: String): Boolean = this != null && hasKey(key) && !isNull(key)
 
 /**
- * Reads an integer option from a ReadableMap.
- * Uses getDouble instead of getInt because TypeScript `number` is always encoded as a
- * JSI double — getInt can fail or return incorrect results on some RN versions.
+ * Reads a number option as Int. Uses getDouble because a TypeScript `number`
+ * always arrives as a JSI double.
  */
-private fun intOption(options: ReadableMap?, key: String, fallback: Int): Int =
-    if (options?.hasKey(key) == true) options.getDouble(key).toInt() else fallback
+private fun ReadableMap?.int(key: String, fallback: Int): Int =
+    if (has(key)) this!!.getDouble(key).toInt() else fallback
+
+private fun ReadableMap?.double(key: String, fallback: Double): Double =
+    if (has(key)) this!!.getDouble(key) else fallback
+
+private fun ReadableMap?.boolean(key: String, fallback: Boolean): Boolean =
+    if (has(key)) this!!.getBoolean(key) else fallback
+
+private fun ReadableMap?.string(key: String): String? =
+    if (has(key)) this!!.getString(key) else null
+
+/** Highest page count accepted for scans and per PDF. */
+private const val MAX_PAGES = 100
+
+/** Lowest JPEG quality accepted (lower values produce unreadable images). */
+private const val MIN_QUALITY = 0.1
+
+private val FILTERS = setOf("color", "grayscale", "monochrome", "denoise", "sharpen", "ocrOptimized")
+private val SCANNER_MODES = setOf("full", "baseWithFilter", "base")
 
 /**
- * Base options shared by both Scan and Process operations.
- * Allows parsing common properties from a React Native ReadableMap.
+ * Options shared by scanDocuments() and processDocuments().
+ * Parsing throws on malformed values (e.g. a string where a number is expected);
+ * callers turn that into CONFIGURATION_ERROR.
  */
-abstract class BaseOptions(
-    val quality: Double,
-    val format: String,
-    val filter: String,
-    val includeBase64: Boolean,
-    val includeText: Boolean,
-    val textVersion: Int
-) {
+abstract class BaseOptions(options: ReadableMap?, defaultIncludeText: Boolean) {
+    /** JPEG quality, clamped to [0.1, 1.0]. */
+    val quality: Double = options.double("quality", 1.0).coerceIn(MIN_QUALITY, 1.0)
+
+    /** Output format: "jpg" (default) or "png". */
+    val format: String = if (options.string("format") == "png") "png" else "jpg"
+
+    /** Post-processing filter; unknown values fall back to "color". */
+    val filter: String = options.string("filter")?.takeIf { it in FILTERS } ?: "color"
+
+    val includeBase64: Boolean = options.boolean("includeBase64", false)
+    val includeText: Boolean = options.boolean("includeText", defaultIncludeText)
+
+    /** OCR engine version: 1 (raw) or 2 (layout heuristics, default). */
+    val textVersion: Int = if (options.int("textVersion", 2) == 1) 1 else 2
+
+    /** MIME type of the files this configuration writes. */
+    val mimeType: String get() = if (format == "png") "image/png" else "image/jpeg"
+
+    /** File extension of the files this configuration writes. */
+    val fileExtension: String get() = format
+}
+
+/** Options for scanDocuments(). */
+class ScanOptions(options: ReadableMap?) : BaseOptions(options, defaultIncludeText = false) {
+    /** Maximum pages to scan: 0 = no limit, otherwise clamped to [1, 100]. */
+    val maxPageCount: Int = options.int("maxPageCount", 0).let { if (it <= 0) 0 else it.coerceAtMost(MAX_PAGES) }
+
+    /** ML Kit scanner mode: "full" (default), "baseWithFilter" or "base". */
+    val scannerMode: String = options.string("scannerMode")?.takeIf { it in SCANNER_MODES } ?: "full"
+
+    /** Whether the scanner UI offers gallery import. Default true. */
+    val galleryImportAllowed: Boolean = options.boolean("galleryImportAllowed", true)
+}
+
+/** Options for processDocuments(). */
+class ProcessOptions(options: ReadableMap?) : BaseOptions(options, defaultIncludeText = true) {
     /**
-     * Secondary constructor to parse common options from a dictionary.
-     * Delegates to the primary constructor with validated values.
+     * The sources, in input order. Entries that are not strings are kept as null
+     * so later sources keep their index; they are rejected with INVALID_SOURCE.
      */
-    constructor(options: ReadableMap?, defaultIncludeText: Boolean) : this(
-        quality = parseQuality(options),
-        format = parseFormat(options),
-        filter = parseFilter(options),
-        includeBase64 = parseBoolean(options, "includeBase64", false),
-        includeText = parseBoolean(options, "includeText", defaultIncludeText),
-        textVersion = parseTextVersion(options)
-    )
+    val images: List<String?> = readSources(options)
 
-    companion object {
-        /** Validates and returns the compression quality [0.1, 1.0]. */
-        private fun parseQuality(options: ReadableMap?): Double {
-            val value = if (options?.hasKey("quality") == true) options.getDouble("quality") else 1.0
-            return value.coerceIn(0.1, 1.0)
-        }
+    /** Pages rendered from each PDF: 0 or absent = all pages up to 100, otherwise clamped to [1, 100]. */
+    val maxPdfPages: Int = options.int("maxPageCount", 0).let { if (it <= 0) MAX_PAGES else it.coerceAtMost(MAX_PAGES) }
 
-        /** Whitelists and returns the output image format. */
-        private fun parseFormat(options: ReadableMap?): String {
-            val value = options?.getString("format") ?: "jpg"
-            return if (value == "png") "png" else "jpg"
-        }
-
-        /** Whitelists and returns the post-processing filter. */
-        private fun parseFilter(options: ReadableMap?): String {
-            val value = options?.getString("filter") ?: "color"
-            val validFilters = listOf("color", "grayscale", "monochrome", "denoise", "sharpen", "ocrOptimized")
-            return if (validFilters.contains(value)) value else "color"
-        }
-
-        /** Safely parses a boolean value with a default fallback. */
-        private fun parseBoolean(options: ReadableMap?, key: String, default: Boolean): Boolean {
-            return if (options?.hasKey(key) == true) options.getBoolean(key) else default
-        }
-
-        /** Validates and returns the OCR engine version [1, 2]. */
-        private fun parseTextVersion(options: ReadableMap?): Int {
-            val value = intOption(options, "textVersion", 2)
-            return if (value == 1) 1 else 2
-        }
-    }
-}
-
-/**
- * Strongly-typed options for the scanDocuments() method.
- */
-class ScanOptions(options: ReadableMap?, fallbackPageCount: Int) : BaseOptions(options, false) {
-    /** Maximum pages to scan, clamped to [0, 100]. */
-    val maxPageCount: Int = parseMaxPages(options, fallbackPageCount)
-
-    companion object {
-        fun from(options: ReadableMap?): ScanOptions = ScanOptions(options, 0)
-
-        private fun parseMaxPages(options: ReadableMap?, fallback: Int): Int =
-            intOption(options, "maxPageCount", fallback).coerceIn(0, 100)
-    }
-}
-
-/**
- * Strongly-typed options for the processDocuments() method.
- */
-class ProcessOptions(options: ReadableMap?) : BaseOptions(options, true) {
-    /** List of image URIs or Base64 strings to process. */
-    val images: List<String> = parseImages(options)
-
-    companion object {
-        fun from(options: ReadableMap?): ProcessOptions = ProcessOptions(options)
-
-        private fun parseImages(options: ReadableMap?): List<String> {
-            val images = mutableListOf<String>()
-            if (options?.hasKey("images") == true) {
-                val array = options.getArray("images")
-                if (array != null) {
-                    for (i in 0 until array.size()) {
-                        array.getString(i)?.let { images.add(it) }
-                    }
-                }
+    private companion object {
+        fun readSources(options: ReadableMap?): List<String?> {
+            if (!options.has("images")) return emptyList()
+            val array = options!!.getArray("images") ?: return emptyList()
+            return (0 until array.size()).map { i ->
+                if (array.getType(i) == ReadableType.String) array.getString(i) else null
             }
-            return images
         }
     }
 }

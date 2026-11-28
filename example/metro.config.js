@@ -10,7 +10,12 @@ const root = path.resolve(__dirname, '..');
  *
  * @type {import('metro-config').MetroConfig}
  */
-module.exports = withMetroConfig(getDefaultConfig(__dirname), {
+const config = withMetroConfig(getDefaultConfig(__dirname), {
   root,
   dirname: __dirname,
 });
+
+// The integration suite bundles a PDF fixture (src/integration/fixtures).
+config.resolver.assetExts = [...config.resolver.assetExts, 'pdf'];
+
+module.exports = config;

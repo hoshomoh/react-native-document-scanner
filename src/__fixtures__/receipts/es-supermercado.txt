@@ -1,0 +1,14 @@
+SUPERMERCADOS LA HUERTA S.L.
+C/ Mayor 23, 28013 Madrid
+NIF B12345678
+FACTURA SIMPLIFICADA 2026/001234
+Fecha: 22/11/2026   Hora: 19:47
+Aceite de oliva 1L       8,95
+Pan de barra             1,10
+Tomates 1kg              2,49
+Queso manchego          12,30
+BASE IMPONIBLE          22,58
+IVA 10%                  2,26
+TOTAL A PAGAR           24,84 €
+EFECTIVO                30,00 €
+CAMBIO                   5,16 €

@@ -2,77 +2,63 @@ import Foundation
 import UIKit
 
 /**
- Centralized image processing pipeline.
- Shared by scanDocuments and processDocuments to avoid code duplication.
+ The per-page pipeline shared by `scanDocuments` and `processDocuments`:
+ filter → encode → write file → (base64) → (OCR) → result.
  */
-public class ImageProcessor {
+enum ImageProcessor {
 
-    /**
-     Processes a single image through the full pipeline.
-     - Parameters:
-       - image: The UIImage to process.
-       - options: Processing configuration (BaseOptions).
-     - Returns: A ScanResult containing the processed data.
-     */
-    public static func process(_ image: UIImage, options: BaseOptions) async -> ScanResult {
-        /* 1. Apply Filter */
-        let filteredImage = ImageUtil.applyFilter(image, filterType: options.filter) ?? image
-
-        /* 2. Save to File */
-        var uri: String?
-        do {
-            uri = try ImageUtil.saveImage(filteredImage, quality: options.quality, format: options.format)
-        } catch {
-            Logger.error("Error saving image: \(error.localizedDescription)")
-        }
-
-        /* 3. Generate Base64 (if requested) */
-        var base64: String?
-        if options.includeBase64 {
-            base64 = ImageUtil.base64(from: filteredImage, format: options.format, quality: options.quality)
-        }
-
-        /* 4. Perform OCR (if requested) — awaited to keep heavy work off the UI thread */
-        var text: String?
-        var blocks: [TextBlock]?
-        if options.includeText {
-            if let ocrResult = await TextRecognizer.recognizeText(from: filteredImage, version: options.textVersion) {
-                text = ocrResult.text
-                blocks = ocrResult.blocks
-            }
-        }
-
-        /* 5. Build Metadata */
-        let ocrEngine = options.includeText ? TextRecognizer.engineName(for: options.textVersion) : "none"
-        let metadata = ScanMetadata(
-            platform: "ios",
-            textVersion: options.textVersion,
-            filter: options.filter,
-            ocrEngine: ocrEngine
-        )
-
-        /* 6. Build Result */
-        return ResponseUtil.buildResult(
-            uri: uri,
-            base64: base64,
-            text: text,
-            blocks: blocks,
-            metadata: metadata
-        )
+    /** One upright page and where it came from. */
+    struct Page {
+        let image: UIImage
+        let sourceIndex: Int
+        let pageIndex: Int
     }
 
     /**
-     Processes an array of images sequentially.
-     - Parameters:
-       - images: Array of UIImage objects.
-       - options: Processing configuration.
-     - Returns: Array of ScanResult.
+     Runs the pipeline on one page.
+     - Throws: `ScannerError` when the page cannot be written or OCR fails.
      */
-    public static func processAll(_ images: [UIImage], options: BaseOptions) async -> [ScanResult] {
-        var results: [ScanResult] = []
-        for image in images {
-            results.append(await process(image, options: options))
-        }
-        return results
+    static func process(_ page: Page, options: BaseOptions) async throws -> ScanResult {
+        let output = try await WorkQueue.run { try prepareOutput(for: page.image, options: options) }
+
+        let recognition = options.includeText
+            ? try await TextRecognizer.recognizeText(from: output.image, config: options.recognition)
+            : nil
+
+        let pixels = ImageUtil.pixelSize(of: output.image)
+        return ScanResult(
+            uri: output.uri,
+            mimeType: options.format.mimeType,
+            size: output.data.count,
+            width: pixels.width,
+            height: pixels.height,
+            sourceIndex: page.sourceIndex,
+            pageIndex: page.pageIndex,
+            base64: options.includeBase64 ? output.data.base64EncodedString() : nil,
+            text: recognition?.text,
+            blocks: recognition?.blocks,
+            structure: recognition?.structure,
+            metadata: ScanMetadata(
+                platform: "ios",
+                textVersion: options.recognition.version.rawValue,
+                filter: options.filter.rawValue,
+                ocrEngine: (recognition?.engine ?? .none).rawValue
+            )
+        )
+    }
+
+    /** The filtered page, its encoded bytes and the file they were written to. */
+    private struct PreparedOutput {
+        let image: UIImage
+        let data: Data
+        let uri: String
+    }
+
+    /** Blocking: filter, encode once, write. Call on the work queue. */
+    private static func prepareOutput(for image: UIImage, options: BaseOptions) throws -> PreparedOutput {
+        let filtered = ImageUtil.applyFilter(image, options.filter)
+        let data = try ImageUtil.encode(filtered, as: options.format, quality: options.quality)
+        let uri = try ImageUtil.write(data, as: options.format)
+        return PreparedOutput(image: filtered, data: data, uri: uri)
     }
 }

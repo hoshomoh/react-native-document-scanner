@@ -1,0 +1,201 @@
+name: Integration
+
+# On-device integration suite (example/src/integration) against Release builds
+# of the example app, plus static checks on the Android APK. See README → Testing.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'ios/**'
+      - 'android/**'
+      - 'example/**'
+      - 'scripts/integration/**'
+      - '*.podspec'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/workflows/integration.yml'
+      - '.github/actions/setup/**'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'ios/**'
+      - 'android/**'
+      - 'example/**'
+      - 'scripts/integration/**'
+      - '*.podspec'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/workflows/integration.yml'
+      - '.github/actions/setup/**'
+  workflow_dispatch:
+
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-build:
+    name: Android · build + APK checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Setup Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: zulu
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      # x86_64 runs on the CI emulator; arm64-v8a is what Play users get — both are
+      # checked for 16 KB alignment.
+      - name: Build release APK (x86_64 + arm64-v8a)
+        working-directory: example/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64,arm64-v8a --no-daemon --console=plain
+
+      - name: Check APK (no permissions from the library, no network, 16 KB alignment)
+        run: scripts/integration/check-android-apk.sh
+
+      - name: Upload APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: example-release-apk
+          path: example/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 3
+
+  android:
+    name: Android · ${{ matrix.name }}
+    needs: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: API 36
+            api-level: 36
+            target: google_apis
+          - name: API 35 · 16 KB pages
+            api-level: 35
+            target: google_apis_ps16k
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: example-release-apk
+          path: ${{ runner.temp }}/apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run integration suite on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: SKIP_BUILD=1 APK=${{ runner.temp }}/apk/app-release.apk scripts/integration/run-android.sh
+
+      - name: Upload device log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-log-api${{ matrix.api-level }}-${{ matrix.target }}
+          path: example/android/app/build/integration-logs/
+          if-no-files-found: ignore
+
+  ios:
+    name: iOS · ${{ matrix.name }}
+    # Xcode 26+ (iOS 26 SDK) is required: the library uses RecognizeDocumentsRequest.
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Newest runtime: V2 goes through RecognizeDocumentsRequest (iOS 26+).
+          - name: newest runtime
+            device: iPhone 17
+            runtime: ''
+            install-runtime: ''
+          # iOS 18: VNRecognizeTextRequest path, and DataDetection must stay weak-linked.
+          - name: iOS 18
+            device: iPhone 16
+            runtime: iOS-18
+            install-runtime: '18.4'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: '3.3'
+          working-directory: example
+          bundler-cache: true
+
+      - name: Install the iOS ${{ matrix.install-runtime }} simulator runtime if missing
+        if: matrix.install-runtime != ''
+        run: |
+          if ! xcrun simctl list runtimes | grep -q "iOS ${{ matrix.install-runtime }}"; then
+            xcodebuild -downloadPlatform iOS -buildVersion "${{ matrix.install-runtime }}" || true
+          fi
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Install pods
+        working-directory: example/ios
+        run: bundle exec pod install
+
+      - name: Run integration suite on the simulator
+        run: |
+          set +e
+          scripts/integration/run-ios.sh "${{ matrix.device }}" "${{ matrix.runtime }}"
+          code=$?
+          if [ $code -eq 78 ]; then
+            echo "::warning::No iOS simulator runtime matching '${{ matrix.runtime }}' could be installed — this job tested nothing"
+            exit 0
+          fi
+          exit $code
+
+      - name: Upload device log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-log-${{ matrix.name }}
+          path: example/ios/build/integration-logs/
+          if-no-files-found: ignore

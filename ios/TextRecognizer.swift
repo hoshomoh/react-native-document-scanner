@@ -3,132 +3,92 @@ import Vision
 import UIKit
 
 /**
- A robust utility class for performing Optical Character Recognition (OCR)
- using Apple's Vision framework.
+ Entry point for on-device OCR with Apple's Vision framework.
 
- Acts as a Facade delegating to versioned implementations:
- - TextRecognizerV1 (Raw)
- - TextRecognizerV2 (Heuristic, or native document understanding on iOS 26+)
+ - V2 on iOS 26+: `DocumentTextRecognizer` (RecognizeDocumentsRequest).
+ - Otherwise: `VNRecognizeTextRequest`, post-processed by
+   `TextRecognizerV1` (raw) or `TextRecognizerV2` (layout clustering).
  */
-@available(iOS 13.0, *)
-public class TextRecognizer {
+enum TextRecognizer {
 
-  /**
-   Extracts text from an image using Apple's Vision Framework.
-
-   - Parameter image: `UIImage` object to process.
-   - Parameter version: OCR engine version (1 = Raw, 2 = Heuristic).
-   - Returns: A tuple containing the structured text and raw blocks.
-   */
-  public static func recognizeText(from image: UIImage, version: Int = 2) async -> (text: String, blocks: [TextBlock])? {
-
-      guard let cgImage = image.cgImage else {
-        Logger.warn("Could not retrieve CGImage from input.")
-        return nil
-      }
-
-      /* iOS 26+: Use RecognizeDocumentsRequest for V2 — native document structure, no heuristics needed */
-      if version == 2, #available(iOS 26.0, *) {
-          return await recognizeWithDocumentRequest(cgImage: cgImage)
-      }
-
-      /* Configure the Vision Request */
-      let request = VNRecognizeTextRequest()
-      request.recognitionLevel = .accurate
-
-      /*
-       V1 (Raw) uses standard language correction for general text.
-       V2 (Heuristic) disables it to preserve document layout and prevent over-merging.
-       */
-      request.usesLanguageCorrection = (version == 1)
-
-      /* Filter out noise and tiny text artifacts */
-      request.minimumTextHeight = 0.01
-
-      /* Enable automatic language detection for multilingual documents (iOS 16+) */
-      if #available(iOS 16.0, *) {
-          request.automaticallyDetectsLanguage = true
-      }
-
-      let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-
-      do {
-        /* Perform text recognition — blocking CPU-bound call, safe on background task */
-        try handler.perform([request])
-
-        guard let observations = request.results else {
-          Logger.info("No text found in image.")
-          return nil
+    /**
+     Recognises text in an upright image.
+     - Throws: `ScannerError.configurationError` for an unsupported language,
+       `ScannerError.operationFailed` when Vision fails.
+     */
+    static func recognizeText(from image: UIImage, config: RecognitionConfig) async throws -> RecognitionOutput {
+        guard let cgImage = image.cgImage else {
+            throw ScannerError.operationFailed("Text recognition failed: the page has no bitmap")
         }
+        if config.version == .layout, #available(iOS 26.0, *) {
+            return try await DocumentTextRecognizer.recognize(cgImage, config: config)
+        }
+        return try await WorkQueue.run { try recognizeWithTextRequest(cgImage, config: config) }
+    }
 
-        if version == 1 {
-            return TextRecognizerV1.recognize(observations)
+    /** VNRecognizeTextRequest path (V1, and V2 before iOS 26). Blocking: call on the work queue. */
+    private static func recognizeWithTextRequest(_ cgImage: CGImage, config: RecognitionConfig) throws -> RecognitionOutput {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = config.usesLanguageCorrection
+        request.minimumTextHeight = minimumTextHeightFraction(imageHeight: cgImage.height)
+
+        if config.languages.isEmpty {
+            request.automaticallyDetectsLanguage = true
         } else {
-            return TextRecognizerV2.recognize(observations)
+            request.recognitionLanguages = try RecognitionLanguages.resolve(
+                config.languages,
+                supported: try request.supportedRecognitionLanguages()
+            )
+            request.automaticallyDetectsLanguage = false
+        }
+        if !config.customWords.isEmpty {
+            request.customWords = config.customWords
         }
 
-      } catch {
-        Logger.error("Text recognition request failed: \(error.localizedDescription)")
-        return nil
-      }
-  }
+        do {
+            try VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:]).perform([request])
+        } catch {
+            throw ScannerError.operationFailed("Text recognition failed: \(error.localizedDescription)")
+        }
 
-  /**
-   Returns the name of the OCR engine that will be used for the given version on the current OS.
-   Used by ImageProcessor to populate ScanResult metadata.
-   */
-  public static func engineName(for version: Int) -> String {
-      if version == 2, #available(iOS 26.0, *) {
-          return "RecognizeDocumentsRequest"
-      }
-      return "VNRecognizeTextRequest"
-  }
+        let observations = request.results ?? []
+        let result = config.version == .raw
+            ? TextRecognizerV1.recognize(observations)
+            : TextRecognizerV2.recognize(observations)
+        return RecognitionOutput(text: result.text, blocks: result.blocks, structure: nil, engine: .visionTextRequest)
+    }
 
-  /**
-   iOS 26+ fast path using RecognizeDocumentsRequest.
-   Returns native document structure (paragraphs) mapped to the same
-   (text, blocks) format used by the heuristic path, so callers see no difference.
-   One block per paragraph — for structured documents each paragraph is typically one visual line.
-   */
-  @available(iOS 26.0, *)
-  private static func recognizeWithDocumentRequest(cgImage: CGImage) async -> (text: String, blocks: [TextBlock])? {
-      do {
-          let request = RecognizeDocumentsRequest()
-          let observations = try await request.perform(on: cgImage)
+    /**
+     Smallest text to keep, as a fraction of image height. Expressed in pixels so
+     long receipts (tall images) keep their lines while specks are still dropped.
+     */
+    static func minimumTextHeightFraction(imageHeight: Int) -> Float {
+        guard imageHeight > 0 else { return 0 }
+        return Float(min(1, OCRConfiguration.minimumTextHeightPixels / CGFloat(imageHeight)))
+    }
+}
 
-          guard let document = observations.first?.document else {
-              Logger.info("No document structure found in image.")
-              return nil
-          }
+/**
+ Maps the caller's `recognitionLanguages` onto identifiers Vision supports:
+ an exact match first (`de-DE`), otherwise the same language (`de` → `de-DE`).
+ */
+enum RecognitionLanguages {
+    static func resolve(_ requested: [String], supported: [String]) throws -> [String] {
+        return try requested.map { wanted in
+            if let exact = supported.first(where: { $0.caseInsensitiveCompare(wanted) == .orderedSame }) {
+                return exact
+            }
+            if let sameLanguage = supported.first(where: { languageCode($0) == languageCode(wanted) }) {
+                return sameLanguage
+            }
+            throw ScannerError.configurationError(
+                "Unsupported recognition language '\(wanted)'. Supported: \(supported.joined(separator: ", "))"
+            )
+        }
+    }
 
-          var lines: [String] = []
-          var blocks: [TextBlock] = []
-
-          for paragraph in document.paragraphs {
-              let paragraphText = paragraph.transcript
-              lines.append(paragraphText)
-
-              /* Map bounding region to normalised top-left origin coordinates.
-                 boundingRegion is NormalizedRegion (Contour) → .boundingBox gives NormalizedRect → .cgRect gives CGRect.
-                 Vision uses bottom-left origin — convert to top-left: 1 - y - height */
-              let box = paragraph.boundingRegion.boundingBox.cgRect
-              let androidStyleY = 1.0 - box.origin.y - box.size.height
-              let frame = Frame(
-                  x: Double(box.origin.x),
-                  y: Double(androidStyleY),
-                  width: Double(box.size.width),
-                  height: Double(box.size.height)
-              )
-
-              blocks.append(TextBlock(text: paragraphText, frame: frame, confidence: nil))
-          }
-
-          let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
-          return (text: text, blocks: blocks)
-
-      } catch {
-          Logger.error("RecognizeDocumentsRequest failed: \(error.localizedDescription)")
-          return nil
-      }
-  }
+    private static func languageCode(_ identifier: String) -> String? {
+        return Locale.Language(identifier: identifier).languageCode?.identifier.lowercased()
+    }
 }

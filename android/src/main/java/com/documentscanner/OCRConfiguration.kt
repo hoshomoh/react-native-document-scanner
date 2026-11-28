@@ -33,6 +33,13 @@ object OCRConfiguration {
      */
     const val STACKED_GROWTH_LIMIT: Double = 1.2
     const val SKEWED_GROWTH_LIMIT: Double = 2.0
+
+    /**
+     * Overlap Tie Tolerance.
+     * Two candidate clusters whose overlap ratios differ by less than this are
+     * considered tied; the one with the closer centerline wins.
+     */
+    const val OVERLAP_TIE_TOLERANCE: Double = 0.01
     
     // --- Spacing & Reconstruction ---
     

@@ -5,10 +5,9 @@ import UIKit
 /**
  Version 2: Heuristic Enhanced (Line Clustering for Layout Preservation)
  */
-@available(iOS 13.0, *)
-public class TextRecognizerV2 {
+enum TextRecognizerV2 {
 
-    public static func recognize(_ observations: [VNRecognizedTextObservation]) -> (text: String, blocks: [TextBlock]) {
+    static func recognize(_ observations: [VNRecognizedTextObservation]) -> (text: String, blocks: [TextBlock]) {
 
         /* 1. LineCluster Strategy */
         struct LineCluster {
@@ -125,9 +124,11 @@ public class TextRecognizerV2 {
 
             var lineString = ""
             var lastXEnd: CGFloat = 0.0
+            var confidences: [Double] = []
 
             for (index, obs) in lineObs.enumerated() {
                 guard let candidate = obs.topCandidates(1).first else { continue }
+                confidences.append(Double(candidate.confidence))
                 let xStart = obs.boundingBox.origin.x
 
                 if index > 0 {
@@ -149,19 +150,12 @@ public class TextRecognizerV2 {
             structuredText += lineString + "\n"
 
             /* Build one block per cluster (line-level, aligned with text output) */
-            let unionBox = cluster.unionBoundingBox
-            let androidStyleY = 1.0 - unionBox.origin.y - unionBox.size.height
-            let frame = Frame(
-                x: Double(unionBox.origin.x),
-                y: Double(androidStyleY),
-                width: Double(unionBox.size.width),
-                height: Double(unionBox.size.height)
-            )
-            let confidences = cluster.observations.compactMap { obs -> Double? in
-                obs.topCandidates(1).first.map { Double($0.confidence) }
-            }
             let avgConfidence = confidences.isEmpty ? nil : confidences.reduce(0.0, +) / Double(confidences.count)
-            clusterBlocks.append(TextBlock(text: lineString, frame: frame, confidence: avgConfidence))
+            clusterBlocks.append(TextBlock(
+                text: lineString,
+                frame: Frame(visionRect: cluster.unionBoundingBox),
+                confidence: avgConfidence
+            ))
         }
 
         return (text: structuredText, blocks: clusterBlocks)

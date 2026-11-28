@@ -15,15 +15,24 @@ import {
 import {
   scanDocuments,
   processDocuments,
+  isCancelError,
   Filter,
   Format,
   type ScanResult,
   type ScanMetadata,
-  type ScanOptions,
-  type ProcessOptions,
-  type FilterType,
-  type FormatType,
 } from '@hoshomoh/react-native-document-scanner';
+import { IntegrationScreen } from './integration/IntegrationScreen';
+import {
+  contextForThisDevice,
+  useIntegrationLaunch,
+} from './integration/launch';
+import {
+  DEFAULT_SETTINGS,
+  buildProcessOptions,
+  buildScanOptions,
+  useDemoSettings,
+} from './demoOptions';
+import { receiptRows } from './receiptRows';
 
 /* Helper Components */
 const OptionRow = ({
@@ -104,34 +113,51 @@ const MetadataCard = ({ metadata }: { metadata: ScanMetadata }) => (
   </View>
 );
 
+/* Receipt fields read by parseReceipt (pure JS, runs on the device). */
+const ReceiptCard = ({ result }: { result: ScanResult }) => {
+  const rows = receiptRows(result);
+  return (
+    <View style={styles.metadataCard}>
+      <Text style={styles.metadataCardTitle}>Receipt (parseReceipt)</Text>
+      {rows.map(({ label, value }, i) => (
+        <View
+          key={label}
+          style={[
+            styles.metadataRow,
+            i === rows.length - 1 && styles.metadataRowLast,
+          ]}
+        >
+          <Text style={styles.metadataKey}>{label}</Text>
+          <Text style={styles.metadataValue}>{value}</Text>
+        </View>
+      ))}
+    </View>
+  );
+};
+
+/** Shows the integration suite when the app was launched for it, otherwise the demo. */
 export default function App() {
+  const [testContext, startTests, closeTests] = useIntegrationLaunch();
+
+  if (testContext) {
+    return <IntegrationScreen context={testContext} onClose={closeTests} />;
+  }
+  return <DemoApp onRunTests={() => startTests(contextForThisDevice())} />;
+}
+
+function DemoApp({ onRunTests }: { onRunTests: () => void }) {
   const [results, setResults] = React.useState<ScanResult[]>([]);
   const [isSettingsVisible, setIsSettingsVisible] = React.useState(false);
 
-  /* Options State */
-  const [maxPageCount, setMaxPageCount] = React.useState('5');
-  const [quality, setQuality] = React.useState('0.8');
-  const [format, setFormat] = React.useState<FormatType>(Format.JPG);
-  const [filter, setFilter] = React.useState<FilterType>(Filter.COLOR);
-  const [includeBase64, setIncludeBase64] = React.useState(false);
-  const [includeText, setIncludeText] = React.useState(true);
-  const [textVersion, setTextVersion] = React.useState('2');
+  const { settings, set } = useDemoSettings();
 
   const handleScan = async () => {
-    const options: ScanOptions = {
-      maxPageCount: parseInt(maxPageCount, 10) || 5,
-      quality: parseFloat(quality) || 0.8,
-      format,
-      filter,
-      includeBase64,
-      includeText,
-      textVersion: parseInt(textVersion, 10),
-    };
-
     try {
-      const scannedResults = await scanDocuments(options);
-      setResults(scannedResults);
-    } catch (e: any) {
+      setResults(await scanDocuments(buildScanOptions(settings)));
+    } catch (e: unknown) {
+      if (isCancelError(e)) {
+        return; // the user closed the scanner — not an error
+      }
       console.error('Scan failed:', e);
     }
   };
@@ -159,20 +185,9 @@ export default function App() {
   };
 
   const processImages = async (uris: string[]) => {
-    const options: ProcessOptions = {
-      images: uris,
-      quality: parseFloat(quality) || 0.8,
-      format,
-      filter,
-      includeBase64,
-      includeText,
-      textVersion: parseInt(textVersion, 10),
-    };
-
     try {
-      const processedResults = await processDocuments(options);
-      setResults(processedResults);
-    } catch (e: any) {
+      setResults(await processDocuments(buildProcessOptions(settings, uris)));
+    } catch (e: unknown) {
       console.error('Processing failed:', e);
     }
   };
@@ -202,6 +217,9 @@ export default function App() {
           <Text style={styles.actionButtonText}>🖼️ Gallery</Text>
         </TouchableOpacity>
       </View>
+      <TouchableOpacity style={styles.testButton} onPress={onRunTests}>
+        <Text style={styles.testButtonText}>Run integration tests</Text>
+      </TouchableOpacity>
 
       {/* Settings Modal */}
       <Modal
@@ -223,20 +241,20 @@ export default function App() {
               <OptionRow label="Max Pages">
                 <TextInput
                   style={styles.textInput}
-                  value={maxPageCount}
-                  onChangeText={setMaxPageCount}
+                  value={settings.maxPageCount}
+                  onChangeText={set('maxPageCount')}
                   keyboardType="number-pad"
-                  placeholder="5"
+                  placeholder={DEFAULT_SETTINGS.maxPageCount}
                 />
               </OptionRow>
 
               <OptionRow label="Quality">
                 <TextInput
                   style={styles.textInput}
-                  value={quality}
-                  onChangeText={setQuality}
+                  value={settings.quality}
+                  onChangeText={set('quality')}
                   keyboardType="decimal-pad"
-                  placeholder="0.8"
+                  placeholder={DEFAULT_SETTINGS.quality}
                 />
               </OptionRow>
 
@@ -244,8 +262,8 @@ export default function App() {
                 <Text style={styles.radioSectionTitle}>Format</Text>
                 <SwitchGroup
                   options={[Format.JPG, Format.PNG]}
-                  selected={format}
-                  onSelect={setFormat}
+                  selected={settings.format}
+                  onSelect={set('format')}
                   labels={{
                     [Format.JPG]: 'JPEG (Smaller)',
                     [Format.PNG]: 'PNG (Lossless)',
@@ -264,8 +282,8 @@ export default function App() {
                     Filter.SHARPEN,
                     Filter.OCR_OPTIMIZED,
                   ]}
-                  selected={filter}
-                  onSelect={setFilter}
+                  selected={settings.filter}
+                  onSelect={set('filter')}
                   labels={{
                     [Filter.COLOR]: 'Color (Original)',
                     [Filter.GRAYSCALE]: 'Grayscale',
@@ -279,21 +297,24 @@ export default function App() {
 
               <OptionRow label="Include Base64">
                 <Switch
-                  value={includeBase64}
-                  onValueChange={setIncludeBase64}
+                  value={settings.includeBase64}
+                  onValueChange={set('includeBase64')}
                 />
               </OptionRow>
 
               <OptionRow label="Include Text (OCR)">
-                <Switch value={includeText} onValueChange={setIncludeText} />
+                <Switch
+                  value={settings.includeText}
+                  onValueChange={set('includeText')}
+                />
               </OptionRow>
 
               <View style={styles.radioSection}>
                 <Text style={styles.radioSectionTitle}>OCR Version</Text>
                 <SwitchGroup
                   options={['1', '2']}
-                  selected={textVersion}
-                  onSelect={setTextVersion}
+                  selected={settings.textVersion}
+                  onSelect={set('textVersion')}
                   labels={{
                     '1': 'V1 (Raw)',
                     '2': 'V2 (Heuristic)',
@@ -323,6 +344,7 @@ export default function App() {
               />
             )}
             {result.metadata && <MetadataCard metadata={result.metadata} />}
+            {result.text ? <ReceiptCard result={result} /> : null}
             {result.text && (
               <View style={styles.sectionContainer}>
                 <Text style={styles.sectionTitle}>Extracted Text:</Text>
@@ -395,6 +417,19 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 8,
     elevation: 4,
+  },
+  testButton: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: '#f0f0f5',
+  },
+  testButtonText: {
+    color: '#5856D6',
+    fontSize: 14,
+    fontWeight: '600',
   },
   secondaryButton: {
     backgroundColor: '#5856D6',

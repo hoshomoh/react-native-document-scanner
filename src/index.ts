@@ -4,10 +4,21 @@ import DocumentScanner, {
   type ScanMetadata,
   type TextBlock,
   type ProcessOptions,
+  type Frame,
+  type DocumentStructure,
+  type DocumentTable,
+  type DocumentTableCell,
+  type DocumentList,
+  type DocumentListItem,
+  type DocumentBarcode,
+  type DetectedData,
   FilterType,
   FormatType,
   Platform,
   OcrEngine,
+  ScannerMode,
+  ScannerErrorCode,
+  DetectedDataType,
 } from './NativeDocumentScanner';
 
 /**
@@ -39,18 +50,76 @@ export const Format = {
   PNG: FormatType.PNG,
 } as const;
 
+/**
+ * Opens the system document scanner (VisionKit on iOS, ML Kit on Android).
+ *
+ * Resolves one `ScanResult` per page. Rejects with `error.code ===
+ * ScannerErrorCode.CANCELED` when the user closes the scanner — use
+ * `isCancelError` to tell that apart from real failures.
+ */
 export function scanDocuments(options?: ScanOptions): Promise<ScanResult[]> {
-  return DocumentScanner.scanDocuments(options);
+  // Always pass an object: Codegen turns an undefined options argument into a
+  // null C++ reference on iOS, which crashes when the native side reads it.
+  return DocumentScanner.scanDocuments(options ?? {});
 }
 
+/**
+ * Processes existing images and PDFs (gallery photos, picked files, data URIs)
+ * through the same pipeline as scanned pages. Resolves one result per image
+ * and one per PDF page, in input order.
+ */
 export function processDocuments(
   options: ProcessOptions
 ): Promise<ScanResult[]> {
-  return DocumentScanner.processDocuments(options);
+  // Same null-reference hazard as scanDocuments; the native side rejects
+  // an empty `images` array with CONFIGURATION_ERROR.
+  return DocumentScanner.processDocuments(options ?? { images: [] });
+}
+
+/** Error shape of a rejected `scanDocuments` / `processDocuments` promise. */
+export interface ScannerError extends Error {
+  code: ScannerErrorCode;
+}
+
+/** True when `error` is a rejection from this module with the given code. */
+export function isScannerError(
+  error: unknown,
+  code?: ScannerErrorCode
+): error is ScannerError {
+  if (!(error instanceof Error) || !('code' in error)) {
+    return false;
+  }
+  const actual = (error as { code: unknown }).code;
+  const known = Object.values(ScannerErrorCode) as unknown[];
+  return code === undefined ? known.includes(actual) : actual === code;
+}
+
+/**
+ * True when the user closed the scanner without saving.
+ *
+ * @example
+ * try {
+ *   const pages = await scanDocuments();
+ * } catch (e) {
+ *   if (isCancelError(e)) return; // user backed out — not an error
+ *   throw e;
+ * }
+ */
+export function isCancelError(error: unknown): error is ScannerError {
+  return isScannerError(error, ScannerErrorCode.CANCELED);
 }
 
 export { reconstructText } from './textReconstructor';
 export type { ReconstructOptions } from './textReconstructor';
+
+export { parseReceipt, DateOrder } from './receipt';
+export type {
+  ParsedReceipt,
+  ReceiptField,
+  ReceiptFieldSource,
+  ParseReceiptOptions,
+  ReceiptInput,
+} from './receipt';
 
 export type {
   ScanOptions,
@@ -58,5 +127,21 @@ export type {
   ScanMetadata,
   TextBlock,
   ProcessOptions,
+  Frame,
+  DocumentStructure,
+  DocumentTable,
+  DocumentTableCell,
+  DocumentList,
+  DocumentListItem,
+  DocumentBarcode,
+  DetectedData,
 };
-export { FilterType, FormatType, Platform, OcrEngine };
+export {
+  FilterType,
+  FormatType,
+  Platform,
+  OcrEngine,
+  ScannerMode,
+  ScannerErrorCode,
+  DetectedDataType,
+};

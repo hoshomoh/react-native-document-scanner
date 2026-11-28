@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!--
+      Release builds of the example are fully offline. ML Kit's logging transport
+      (com.google.android.datatransport:transport-backend-cct) declares these
+      permissions; removing them means nothing can leave the device. The integration
+      suite runs on this build, proving the library works without network access.
+      Apps with the same requirement can copy this (Expo: android.blockedPermissions).
+    -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+</manifest>
