@@ -22,7 +22,10 @@ import {
   type ScanMetadata,
 } from '@hoshomoh/react-native-document-scanner';
 import { IntegrationScreen } from './integration/IntegrationScreen';
-import { useIntegrationLaunch } from './integration/launch';
+import {
+  contextForThisDevice,
+  useIntegrationLaunch,
+} from './integration/launch';
 import {
   DEFAULT_SETTINGS,
   buildProcessOptions,
@@ -134,12 +137,12 @@ const ReceiptCard = ({ result }: { result: ScanResult }) => {
 
 /** Shows the integration suite when the app was launched for it, otherwise the demo. */
 export default function App() {
-  const [testContext, startTests] = useIntegrationLaunch();
+  const [testContext, startTests, closeTests] = useIntegrationLaunch();
 
   if (testContext) {
-    return <IntegrationScreen context={testContext} />;
+    return <IntegrationScreen context={testContext} onClose={closeTests} />;
   }
-  return <DemoApp onRunTests={() => startTests({ simulator: false })} />;
+  return <DemoApp onRunTests={() => startTests(contextForThisDevice())} />;
 }
 
 function DemoApp({ onRunTests }: { onRunTests: () => void }) {

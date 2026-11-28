@@ -33,7 +33,7 @@ print_suite_lines() {
 report_summary() {
   local log_file="$1" label="$2" summary
   summary="$(grep -o "\[DSIT\] DONE.*" "$log_file" | tail -1 || true)"
-  if echo "$summary" | grep -q "failed=0"; then
+  if grep -q "failed=0" <<<"$summary"; then
     echo "✔ Integration suite passed on $label"
     return 0
   fi

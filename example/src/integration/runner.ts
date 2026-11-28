@@ -4,7 +4,7 @@
  * Every line it logs starts with `[DSIT]` so the CI scripts
  * (scripts/integration/run-ios.sh, run-android.sh) can pick results out of
  * the device log:
- *   [DSIT] START total=<n>
+ *   [DSIT] START total=<n> simulator=<bool> automated=<bool>
  *   [DSIT] PASS <name> (<ms>ms)
  *   [DSIT] FAIL <name> (<ms>ms): <message>
  *   [DSIT] SKIP <name>: <reason>
@@ -17,6 +17,12 @@
 export interface TestContext {
   /** True when running on the iOS Simulator / Android emulator (set by the launcher). */
   simulator: boolean;
+  /**
+   * True when a script started the run (launch argument or deep link); false
+   * when a person tapped "Run integration tests". Tests that leave system UI
+   * on screen only run when automated.
+   */
+  automated: boolean;
 }
 
 export interface TestCase {
@@ -205,7 +211,9 @@ async function runAll(
   const outcomes: TestOutcome[] = [];
   try {
     const ordered = orderTests(tests);
-    log(`START total=${ordered.length}`);
+    log(
+      `START total=${ordered.length} simulator=${ctx.simulator} automated=${ctx.automated}`
+    );
     for (const test of ordered) {
       const outcome = await runOne(test, ctx);
       outcomes.push(outcome);
@@ -225,15 +233,18 @@ async function runAll(
 let activeRun: Promise<TestOutcome[]> | null = null;
 
 /**
- * Runs the suite once per app launch. A second call (e.g. another deep link
- * while the suite runs) returns the same run instead of starting a parallel
- * one whose log lines would interleave with the first.
+ * Runs the suite, one run at a time. A call while a run is in progress (e.g.
+ * another deep link) returns that run instead of starting a parallel one whose
+ * log lines would interleave with it. Once a run finishes, the next call
+ * starts a fresh one.
  */
-export function runTestsOnce(
+export function runTestsExclusively(
   tests: TestCase[],
   ctx: TestContext,
   onProgress?: (outcome: TestOutcome) => void
 ): Promise<TestOutcome[]> {
-  activeRun ??= runAll(tests, ctx, onProgress);
+  activeRun ??= runAll(tests, ctx, onProgress).finally(() => {
+    activeRun = null;
+  });
   return activeRun;
 }

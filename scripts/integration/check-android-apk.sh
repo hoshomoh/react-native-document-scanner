@@ -49,7 +49,7 @@ echo "▸ APK permissions"
 permissions="$("$BUILD_TOOLS/aapt2" dump permissions "$APK")"
 # shellcheck disable=SC2001  # indenting every line is clearer with sed
 echo "$permissions" | sed 's/^/    /'
-if echo "$permissions" | grep -q -E "android.permission.(INTERNET|ACCESS_NETWORK_STATE)"; then
+if grep -q -E "android.permission.(INTERNET|ACCESS_NETWORK_STATE)" <<<"$permissions"; then
   echo "✖ Network permission in the release APK"
   status=1
 else

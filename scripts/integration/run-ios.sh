@@ -80,8 +80,12 @@ xcrun simctl spawn "$UDID" log stream --level info --style compact \
 LOG_PID=$!
 sleep 3
 
+# The list is captured first: piped into `grep -q` under pipefail, launchctl
+# gets SIGPIPE when grep stops at the first match, and the check reads false.
 app_is_running() {
-  xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | grep -q "$IOS_BUNDLE_ID"
+  local services
+  services="$(xcrun simctl spawn "$UDID" launchctl list 2>/dev/null || true)"
+  grep -qF "$IOS_BUNDLE_ID" <<<"$services"
 }
 
 echo "▸ Launching the integration suite"

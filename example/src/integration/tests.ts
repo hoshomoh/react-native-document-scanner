@@ -557,13 +557,18 @@ export const TESTS: TestCase[] = [
   },
   {
     name: 'scan: scanDocuments() without options is safe; a second scan is refused',
-    // On simulators where VisionKit's camera is supported (iOS 27+), the scanner
-    // UI stays open afterwards, so the runner schedules this after every other test.
+    // The scanner UI stays open afterwards (on simulators where VisionKit's camera
+    // is supported), so the runner schedules this after every other test, and it
+    // only runs automated: from the button it would cover the results.
     terminal: true,
-    skip: (ctx) =>
-      isIOS && ctx.simulator
+    skip: (ctx) => {
+      if (!isIOS || !ctx.simulator) {
+        return 'needs the iOS Simulator (the camera UI cannot be automated)';
+      }
+      return ctx.automated
         ? undefined
-        : 'needs the iOS Simulator (the camera UI cannot be automated)',
+        : 'runs only from the CI launcher (it leaves the camera scanner open)';
+    },
     run: async () => {
       // No options: used to crash iOS (null C++ reference from Codegen).
       const first = scanDocuments().then(
