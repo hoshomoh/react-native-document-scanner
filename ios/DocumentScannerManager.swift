@@ -2,18 +2,10 @@ import Foundation
 import VisionKit
 import React
 
-/**
- Native implementation behind the TurboModule (see DocumentScanner.mm).
-
- - `scanDocuments` presents VisionKit's document camera; only one can be open.
- - `processDocuments` reads images and PDFs; calls are independent, each with
-   its own promise.
- Both hand every page to `ImageProcessor`.
- */
+/** DocumentScanner.mm instantiates this class by its Objective-C name. */
 @objc(DocumentScannerManager)
 public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDelegate {
 
-    /** The open scanner's promise and options. Only touched on the main thread. */
     private struct PendingScan {
         let resolve: RCTPromiseResolveBlock
         let reject: RCTPromiseRejectBlock
@@ -22,10 +14,6 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
 
     private var pendingScan: PendingScan?
     private weak var scannerController: VNDocumentCameraViewController?
-
-    /* ----------------------------------------------------------------------- */
-    /* scanDocuments                                                           */
-    /* ----------------------------------------------------------------------- */
 
     @objc
     public func scanDocuments(_ options: NSDictionary?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
@@ -37,7 +25,6 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
                     Self.reject(reject, .operationFailed("A scan is already in progress"))
                     return
                 }
-                /* The scanner left the screen without telling us (e.g. the host dismissed it). */
                 self.finishScan(with: .operationFailed("The previous scanner closed without a result"))
             }
 
@@ -59,15 +46,10 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
         }
     }
 
-    /// True when a scan is pending but its scanner is no longer on screen.
     private var scannerIsGone: Bool {
         guard let scanner = scannerController else { return true }
         return scanner.viewIfLoaded?.window == nil && !scanner.isBeingPresented
     }
-
-    /* ----------------------------------------------------------------------- */
-    /* processDocuments                                                        */
-    /* ----------------------------------------------------------------------- */
 
     @objc
     public func processDocuments(_ options: NSDictionary, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
@@ -81,10 +63,7 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
         }
     }
 
-    /**
-     Opens every source first (so a bad one fails before any OCR work), then
-     renders and processes one page at a time.
-     */
+    /** Opens every source first so a bad one fails before any OCR work. */
     private static func process(_ dictionary: [String: Any]?) async throws -> [ScanResult] {
         guard let options = ProcessOptions(from: dictionary) else {
             throw ScannerError.configurationError("'images' must be an array of strings")
@@ -102,7 +81,6 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
         var results: [ScanResult] = []
         for (sourceIndex, source) in sources.enumerated() {
             for pageIndex in 0..<source.pageCount {
-                /* A missing or empty PDF page is skipped; pageIndex stays the real page number. */
                 guard let image = try await WorkQueue.run({ source.renderPage(at: pageIndex) }) else { continue }
                 let page = ImageProcessor.Page(image: image, sourceIndex: sourceIndex, pageIndex: pageIndex)
                 results.append(try await ImageProcessor.process(page, options: options))
@@ -110,10 +88,6 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
         }
         return results
     }
-
-    /* ----------------------------------------------------------------------- */
-    /* VNDocumentCameraViewControllerDelegate                                  */
-    /* ----------------------------------------------------------------------- */
 
     public func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
         controller.dismiss(animated: true) { [weak self] in
@@ -133,17 +107,13 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
         }
     }
 
-    /* ----------------------------------------------------------------------- */
-    /* Private helpers                                                         */
-    /* ----------------------------------------------------------------------- */
-
     private func processScan(_ scan: VNDocumentCameraScan) {
         guard let scanState = pendingScan else { return }
         clearScanState()
 
         let options = ScanOptions(from: scanState.options)
         let pageCount = min(scan.pageCount, options.maxPageCount ?? scan.pageCount)
-        /* VisionKit's scan object is read on the main thread, where its delegate delivered it. */
+        /* Read on the main thread, where VisionKit delivered it: its thread safety is undocumented. */
         let pages = (0..<pageCount).map { index in
             ImageProcessor.Page(
                 image: ImageUtil.normalizedOrientation(scan.imageOfPage(at: index)),
@@ -177,7 +147,6 @@ public class DocumentScannerManager: NSObject, VNDocumentCameraViewControllerDel
         scannerController = nil
     }
 
-    /** The view controller on top of the key window, skipping one that is being dismissed. */
     private func topMostViewController() -> UIViewController? {
         let window = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }

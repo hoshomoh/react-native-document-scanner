@@ -13,7 +13,6 @@ import type { CurrencyPick } from './receiptCurrency';
 import type { DateOrder, ReceiptField } from './types';
 
 const DATE_LABEL = wordsRe(DATE_LABEL_WORDS);
-/** French "le 22/11/2026" — only a label directly in front of the date. */
 const LE_BEFORE = /(?<![A-Z])LE\s*$/;
 const DATE_PENALTY = wordsRe(DATE_PENALTY_WORDS);
 const TIME_LABEL = wordsRe(TIME_LABEL_WORDS);
@@ -22,18 +21,12 @@ const US_ZIP = new RegExp(
 );
 const US_PHONE = /\(\d{3}\)\s?\d{3}-\d{4}/;
 
-/** The purchase date and the line it is on (the time is looked for nearby). */
 export interface DatePick {
   field: ReceiptField;
   lineIndex: number;
 }
 
-/**
- * True when ambiguous dates should be read month-first: the receipt is in US
- * dollars, either named explicitly (`USD`, `US$`) or as a bare `$` alongside
- * a US address or phone number. A bare `$` alone is not enough — Canada,
- * Australia and Mexico print it too, with day-first dates.
- */
+/** A bare `$` alone is not enough: Canada, Australia and Mexico print it with day-first dates. */
 export function readsMonthFirst(
   currency: CurrencyPick | undefined,
   facts: readonly LineFacts[]
@@ -48,11 +41,6 @@ function isUsContactLine(line: Line): boolean {
   return US_ZIP.test(line.norm) || US_PHONE.test(line.text);
 }
 
-/**
- * Finds the purchase date. Dates labelled "Datum"/"Date"/"Fecha"/"Tarih"/
- * "le …" score highest; dates after "return by", "valid until", "best
- * before", … are penalised, even on a labelled line.
- */
 export function findPurchaseDate(
   facts: readonly LineFacts[],
   order: DateOrder | undefined,
@@ -64,7 +52,6 @@ export function findPurchaseDate(
       if (!resolved) {
         return [];
       }
-      // Words between the previous date (or the line start) and this one.
       const previousEnd = i > 0 ? fact.dates[i - 1]!.end : 0;
       const context = fact.line.norm.slice(previousEnd, match.start);
       return [
@@ -110,7 +97,6 @@ export function findPurchaseDate(
   };
 }
 
-/** Finds the purchase time: a labelled time, or the one on/next to the date's line. */
 export function findPurchaseTime(
   facts: readonly LineFacts[],
   dateLine: number | undefined

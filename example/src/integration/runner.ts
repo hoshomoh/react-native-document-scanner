@@ -1,39 +1,18 @@
 /**
- * Minimal on-device test runner for the integration suite.
- *
- * Every line it logs starts with `[DSIT]` so the CI scripts
- * (scripts/integration/run-ios.sh, run-android.sh) can pick results out of
- * the device log:
- *   [DSIT] START total=<n> simulator=<bool> automated=<bool>
- *   [DSIT] PASS <name> (<ms>ms)
- *   [DSIT] FAIL <name> (<ms>ms): <message>
- *   [DSIT] SKIP <name>: <reason>
- *   [DSIT] DONE passed=<n> failed=<n> skipped=<n>
- *
- * DONE is always logged, even if the runner itself breaks, so CI never waits
- * for its full timeout because of a harness bug.
+ * scripts/integration/*.sh grep the device log for `[DSIT]` lines and wait for
+ * `[DSIT] DONE … failed=<n>`, so DONE is logged even if the runner itself throws.
  */
 
 export interface TestContext {
-  /** True when running on the iOS Simulator / Android emulator (set by the launcher). */
   simulator: boolean;
-  /**
-   * True when a script started the run (launch argument or deep link); false
-   * when a person tapped "Run integration tests". Tests that leave system UI
-   * on screen only run when automated.
-   */
   automated: boolean;
 }
 
 export interface TestCase {
   name: string;
   run: (ctx: TestContext) => Promise<void>;
-  /** Return a reason to skip on this device, or undefined to run. */
   skip?: (ctx: TestContext) => string | undefined;
-  /**
-   * The test leaves the app in a state later tests cannot run in (e.g. the
-   * scanner UI stays open). Terminal tests always run after all others.
-   */
+  /** Leaves the app unusable for later tests (e.g. scanner UI open). */
   terminal?: boolean;
 }
 
@@ -48,15 +27,11 @@ export interface TestOutcome {
 
 export class AssertionError extends Error {}
 
-/** Per-test limit; generous because the first OCR call loads models. */
+/** The first OCR call loads models. */
 const TEST_TIMEOUT_MS = 90_000;
 
-/** logcat truncates long lines, so failure messages are cut to this length. */
+/** logcat truncates long lines. */
 const MAX_LOGGED_MESSAGE = 900;
-
-/* ------------------------------------------------------------------------- */
-/* Assertions                                                                */
-/* ------------------------------------------------------------------------- */
 
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -72,7 +47,6 @@ export function assertEqual<T>(actual: T, expected: T, what: string): void {
   }
 }
 
-/** Upper-cases and collapses whitespace so OCR spacing differences don't matter. */
 export function normalize(text: string | undefined): string {
   return (text ?? '').toUpperCase().replace(/\s+/g, ' ');
 }
@@ -92,7 +66,6 @@ export function assertContains(
   }
 }
 
-/** Asserts that `promise` rejects with the given error code (and message fragment). */
 export async function assertRejects(
   promise: Promise<unknown>,
   code: string,
@@ -114,10 +87,6 @@ export async function assertRejects(
   throw new AssertionError(`expected rejection with ${code}, but it resolved`);
 }
 
-/* ------------------------------------------------------------------------- */
-/* Outcome helpers (used by the runner and the results screen)               */
-/* ------------------------------------------------------------------------- */
-
 export function countOutcomes(outcomes: TestOutcome[]) {
   const count = (status: TestStatus) =>
     outcomes.filter((o) => o.status === status).length;
@@ -128,7 +97,6 @@ export function countOutcomes(outcomes: TestOutcome[]) {
   };
 }
 
-/** One-line summary for the results screen. */
 export function statusLabel(
   outcomes: TestOutcome[],
   done: boolean,
@@ -143,7 +111,6 @@ export function statusLabel(
     : `${failed} failed, ${passed} passed`;
 }
 
-/** Non-terminal tests first (in declared order), then terminal ones. */
 export function orderTests(tests: TestCase[]): TestCase[] {
   return [
     ...tests.filter((t) => !t.terminal),
@@ -151,12 +118,8 @@ export function orderTests(tests: TestCase[]): TestCase[] {
   ];
 }
 
-/* ------------------------------------------------------------------------- */
-/* Running                                                                   */
-/* ------------------------------------------------------------------------- */
-
 function log(line: string) {
-  // console.log reaches os_log (iOS) and logcat tag ReactNativeJS (Android) in release builds.
+  // Release builds route console.log to os_log (iOS) and logcat tag ReactNativeJS (Android).
   console.log(`[DSIT] ${line}`);
 }
 
@@ -164,7 +127,6 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Rejects after TEST_TIMEOUT_MS so a hung native call fails its test instead of stalling the suite. */
 async function withTimeout(work: Promise<void>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -220,7 +182,6 @@ async function runAll(
       onProgress?.(outcome);
     }
   } catch (e) {
-    // A bug in the runner or a progress callback: report it as a failure.
     const message = errorMessage(e);
     log(`FAIL runner: ${message.slice(0, MAX_LOGGED_MESSAGE)}`);
     outcomes.push({ name: 'runner', status: 'fail', ms: 0, message });
@@ -232,12 +193,7 @@ async function runAll(
 
 let activeRun: Promise<TestOutcome[]> | null = null;
 
-/**
- * Runs the suite, one run at a time. A call while a run is in progress (e.g.
- * another deep link) returns that run instead of starting a parallel one whose
- * log lines would interleave with it. Once a run finishes, the next call
- * starts a fresh one.
- */
+/** Parallel runs would interleave their [DSIT] lines. */
 export function runTestsExclusively(
   tests: TestCase[],
   ctx: TestContext,

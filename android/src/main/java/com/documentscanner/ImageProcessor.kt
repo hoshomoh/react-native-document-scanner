@@ -16,18 +16,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
-/**
- * The per-page pipeline shared by scanDocuments and processDocuments:
- * filter → encode and save → (base64) → (OCR) → result map.
- */
 class ImageProcessor(private val context: Context) {
 
-    /**
-     * Processes one upright page and returns a map matching the JS `ScanResult`.
-     * Does not recycle [page]; the caller owns it.
-     *
-     * @throws ScannerException with OPERATION_FAILED when OCR fails.
-     */
+    /** [page] must be upright. The keys must match `ScanResult` in src/NativeDocumentScanner.ts. */
     suspend fun process(page: Bitmap, sourceIndex: Int, pageIndex: Int, options: BaseOptions): WritableMap {
         val filtered = withContext(Dispatchers.Default) { ImageFilters.apply(page, options.filter) }
         try {
@@ -56,7 +47,6 @@ class ImageProcessor(private val context: Context) {
         }
     }
 
-    /** Compresses the page once; the same bytes back the file, `size` and `base64`. */
     private fun encode(bitmap: Bitmap, options: BaseOptions): ByteArray {
         val format = if (options.format == "png") Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
         val quality = (options.quality * 100).toInt().coerceIn(0, 100)
@@ -66,10 +56,7 @@ class ImageProcessor(private val context: Context) {
         }
     }
 
-    /**
-     * Writes the page to the app's cache directory. These files are not deleted by
-     * the library: the app owns them (move what it keeps, delete the rest).
-     */
+    /** The library never deletes these files: the app owns them. */
     private fun save(encoded: ByteArray, options: BaseOptions): File {
         val file = File(context.cacheDir, "scan_${UUID.randomUUID()}.${options.fileExtension}")
         file.writeBytes(encoded)
@@ -84,10 +71,6 @@ class ImageProcessor(private val context: Context) {
     }
 }
 
-/**
- * Image filters. Each returns a new bitmap (or the input for "color") and
- * recycles every intermediate it creates.
- */
 object ImageFilters {
 
     fun apply(src: Bitmap, filter: String): Bitmap = when (filter) {
@@ -99,18 +82,13 @@ object ImageFilters {
         else -> src
     }
 
-    /**
-     * Recommended for OCR: denoise (so sharpening doesn't amplify noise), then
-     * sharpen (crisper glyph edges), then high-contrast black & white.
-     */
+    /** Denoise first, so sharpening doesn't amplify noise. */
     private fun ocrOptimized(src: Bitmap): Bitmap {
         val cleaned = withPixels(src) { pixels, w, h -> sharpen(boxBlur(pixels, w, h), w, h) }
         val result = withColorMatrix(cleaned, monochromeMatrix())
         cleaned.recycle()
         return result
     }
-
-    /* ---------------------------- colour --------------------------------- */
 
     private fun withColorMatrix(src: Bitmap, matrix: ColorMatrix): Bitmap {
         val dest = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
@@ -120,7 +98,6 @@ object ImageFilters {
 
     private fun grayscaleMatrix() = ColorMatrix().apply { setSaturation(0f) }
 
-    /** Grayscale with a 1.3× contrast boost around mid-grey, tuned for text. */
     private fun monochromeMatrix(): ColorMatrix {
         val contrast = MONOCHROME_CONTRAST
         val offset = (-.5f * contrast + .5f) * 255f
@@ -134,9 +111,6 @@ object ImageFilters {
         }
     }
 
-    /* ---------------------------- spatial -------------------------------- */
-
-    /** Runs a pixel transform over a copy of the bitmap's ARGB pixels. */
     private inline fun withPixels(src: Bitmap, transform: (IntArray, Int, Int) -> IntArray): Bitmap {
         val w = src.width
         val h = src.height
@@ -145,10 +119,6 @@ object ImageFilters {
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(out, 0, w, 0, 0, w, h) }
     }
 
-    /**
-     * 3×3 box blur as two 1-D passes (horizontal then vertical) with integer
-     * arithmetic. Edge pixels reuse their nearest neighbour, so borders stay intact.
-     */
     private fun boxBlur(src: IntArray, w: Int, h: Int): IntArray {
         val horizontal = IntArray(src.size)
         for (y in 0 until h) {
@@ -169,10 +139,6 @@ object ImageFilters {
         return out
     }
 
-    /**
-     * Sharpen with the 5-tap kernel [0,-1,0; -1,5,-1; 0,-1,0]. The 1-pixel border
-     * is copied unchanged (it has no full neighbourhood).
-     */
     private fun sharpen(src: IntArray, w: Int, h: Int): IntArray {
         val out = src.copyOf()
         for (y in 1 until h - 1) {
@@ -205,6 +171,5 @@ object ImageFilters {
         return (center and 0xFF000000.toInt()) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
-    /** Contrast multiplier for the monochrome filter. */
     private const val MONOCHROME_CONTRAST = 1.3f
 }

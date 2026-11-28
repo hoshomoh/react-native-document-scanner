@@ -34,7 +34,6 @@ import {
 } from './demoOptions';
 import { receiptRows } from './receiptRows';
 
-/* Helper Components */
 const OptionRow = ({
   label,
   children,
@@ -48,10 +47,6 @@ const OptionRow = ({
   </View>
 );
 
-/**
- * Radio group using native Switch components.
- * Only one option can be selected at a time.
- */
 function SwitchGroup<T extends string>({
   options,
   selected,
@@ -113,7 +108,6 @@ const MetadataCard = ({ metadata }: { metadata: ScanMetadata }) => (
   </View>
 );
 
-/* Receipt fields read by parseReceipt (pure JS, runs on the device). */
 const ReceiptCard = ({ result }: { result: ScanResult }) => {
   const rows = receiptRows(result);
   return (
@@ -135,7 +129,6 @@ const ReceiptCard = ({ result }: { result: ScanResult }) => {
   );
 };
 
-/** Shows the integration suite when the app was launched for it, otherwise the demo. */
 export default function App() {
   const [testContext, startTests, closeTests] = useIntegrationLaunch();
 
@@ -156,7 +149,7 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
       setResults(await scanDocuments(buildScanOptions(settings)));
     } catch (e: unknown) {
       if (isCancelError(e)) {
-        return; // the user closed the scanner — not an error
+        return;
       }
       console.error('Scan failed:', e);
     }
@@ -194,7 +187,6 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Doc Scanner</Text>
         <TouchableOpacity
@@ -205,7 +197,6 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
         </TouchableOpacity>
       </View>
 
-      {/* Main Controls - Side by Side */}
       <View style={styles.mainControls}>
         <TouchableOpacity style={styles.actionButton} onPress={handleScan}>
           <Text style={styles.actionButtonText}>📷 Scan</Text>
@@ -221,7 +212,6 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
         <Text style={styles.testButtonText}>Run integration tests</Text>
       </TouchableOpacity>
 
-      {/* Settings Modal */}
       <Modal
         visible={isSettingsVisible}
         animationType="slide"
@@ -326,7 +316,6 @@ function DemoApp({ onRunTests }: { onRunTests: () => void }) {
         </SafeAreaView>
       </Modal>
 
-      {/* Results */}
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {results.length === 0 && (
           <Text style={styles.placeholder}>

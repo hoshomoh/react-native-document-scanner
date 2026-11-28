@@ -1,12 +1,8 @@
 /**
- * Every word list the parser recognises, in English, German, French,
- * Spanish and Turkish. Words are written in normalised form: upper case,
- * accents stripped (`À` → `A`, `Ü` → `U`, `ı`/`İ` → `I`, `ş` → `S`).
- * A space in a word matches any run of spaces, dots or hyphens, so
- * `SUB TOTAL` also matches `SUBTOTAL`, `SUB-TOTAL` and `SUB. TOTAL`.
+ * Words must be in `normalize()` form, as they are matched against it: upper
+ * case, accents stripped (`ı`/`İ` → `I`, `ş` → `S`).
  */
 
-/** Regex source matching any of the words (no word boundaries). */
 export function wordsPattern(words: readonly string[]): string {
   return words
     .map((w) =>
@@ -16,13 +12,10 @@ export function wordsPattern(words: readonly string[]): string {
 }
 
 interface WordsOptions {
-  /** Match words that continue with more letters (`NETTO` matches `NETTOBETRAG`). */
   prefix?: boolean;
-  /** RegExp flags, e.g. `'g'` for replace/matchAll. */
   flags?: string;
 }
 
-/** Regex matching any of the words as whole words. */
 export function wordsRe(
   words: readonly string[],
   { prefix = false, flags = '' }: WordsOptions = {}
@@ -31,9 +24,6 @@ export function wordsRe(
   return new RegExp(`(?<![A-Z])(?:${wordsPattern(words)})${end}`, flags);
 }
 
-// ─── Total ───────────────────────────────────────────────────────────────────
-
-/** Unambiguous "amount to pay" labels. */
 export const TOTAL_STRONG_WORDS = [
   'GRAND TOTAL',
   'TOTAL DUE',
@@ -61,7 +51,6 @@ export const TOTAL_STRONG_WORDS = [
   'ODENECEK',
 ] as const;
 
-/** The usual one-word total labels. */
 export const TOTAL_MEDIUM_WORDS = [
   'TOTAL',
   'SUMME',
@@ -70,7 +59,6 @@ export const TOTAL_MEDIUM_WORDS = [
   'IMPORTE',
 ] as const;
 
-/** Generic "amount" labels, used only when nothing better is printed. */
 export const TOTAL_WEAK_WORDS = [
   'BETRAG',
   'MONTANT',
@@ -79,15 +67,12 @@ export const TOTAL_WEAK_WORDS = [
   'SUM',
 ] as const;
 
-/** Labels whose amount is NOT the total, even when they say "total". */
 export const NOT_TOTAL_WORDS = [
-  // Subtotals
   'SUB TOTAL',
   'ZWISCHENSUMME',
   'SOUS TOTAL',
   'ARA TOPLAM',
   'SUMA PARCIAL',
-  // Tax
   'TAX',
   'TAXES',
   'VAT',
@@ -104,7 +89,6 @@ export const NOT_TOTAL_WORDS = [
   'KDV',
   'TOPKDV',
   'BASE IMPONIBLE',
-  // Change
   'CHANGE',
   'RUCKGELD',
   'WECHSELGELD',
@@ -113,7 +97,6 @@ export const NOT_TOTAL_WORDS = [
   'CAMBIO',
   'VUELTO',
   'PARA USTU',
-  // Tip
   'TIP',
   'TIPS',
   'GRATUITY',
@@ -121,7 +104,6 @@ export const NOT_TOTAL_WORDS = [
   'POURBOIRE',
   'PROPINA',
   'BAHSIS',
-  // Tendered
   'CASH',
   'BAR',
   'GEGEBEN',
@@ -132,7 +114,6 @@ export const NOT_TOTAL_WORDS = [
   'EFECTIVO',
   'ENTREGADO',
   'NAKIT',
-  // Discounts & savings
   'DISCOUNT',
   'SAVINGS',
   'SAVED',
@@ -145,7 +126,6 @@ export const NOT_TOTAL_WORDS = [
   'INDIRIM',
 ] as const;
 
-/** Item-count labels ("ITEMS SOLD 25", "Total items: 3"). */
 export const COUNT_WORDS = [
   'ITEMS',
   'ITEM',
@@ -160,10 +140,8 @@ export const COUNT_WORDS = [
   'URUN',
 ] as const;
 
-/** Net amounts before tax — matched as a prefix ("Nettoumsatz", "Nettobetrag"). */
 export const NET_PREFIX_WORDS = ['NETTO'] as const;
 
-/** Markers saying tax is already *included* in the line's amount. */
 export const TAX_INCLUDED_WORDS = [
   'INKL',
   'INKLUSIVE',
@@ -185,7 +163,6 @@ export const TAX_INCLUDED_WORDS = [
   'DAHIL',
 ] as const;
 
-/** Tax words, removed from a line before re-checking a tax-included total. */
 export const TAX_WORDS = [
   'TAX',
   'VAT',
@@ -197,9 +174,7 @@ export const TAX_WORDS = [
   'STEUER',
 ] as const;
 
-// ─── Date & time ─────────────────────────────────────────────────────────────
-
-/** Labels in front of the purchase date. (French `le` is handled separately: it only counts directly before the date.) */
+/** French `LE` is not listed: it only counts directly before the date. */
 export const DATE_LABEL_WORDS = [
   'DATUM',
   'DATE',
@@ -210,7 +185,6 @@ export const DATE_LABEL_WORDS = [
   'BELEGDATUM',
 ] as const;
 
-/** Words before dates that are not the purchase date (return windows, expiry, …). */
 export const DATE_PENALTY_WORDS = [
   'BIS',
   'UNTIL',
@@ -244,9 +218,7 @@ export const TIME_LABEL_WORDS = [
   'SAAT',
 ] as const;
 
-/** Month names and abbreviations → month number. */
 export const MONTHS: Readonly<Record<string, number>> = buildMonths([
-  // English
   [1, 'JANUARY JAN'],
   [2, 'FEBRUARY FEB'],
   [3, 'MARCH MAR'],
@@ -259,7 +231,6 @@ export const MONTHS: Readonly<Record<string, number>> = buildMonths([
   [10, 'OCTOBER OCT'],
   [11, 'NOVEMBER NOV'],
   [12, 'DECEMBER DEC'],
-  // German
   [1, 'JANUAR'],
   [2, 'FEBRUAR'],
   [3, 'MARZ MAERZ MRZ'],
@@ -268,7 +239,6 @@ export const MONTHS: Readonly<Record<string, number>> = buildMonths([
   [7, 'JULI'],
   [10, 'OKTOBER OKT'],
   [12, 'DEZEMBER DEZ'],
-  // French
   [1, 'JANVIER JANV'],
   [2, 'FEVRIER FEVR FEV'],
   [3, 'MARS'],
@@ -280,7 +250,6 @@ export const MONTHS: Readonly<Record<string, number>> = buildMonths([
   [10, 'OCTOBRE'],
   [11, 'NOVEMBRE'],
   [12, 'DECEMBRE'],
-  // Spanish
   [1, 'ENERO ENE'],
   [2, 'FEBRERO'],
   [3, 'MARZO'],
@@ -293,7 +262,6 @@ export const MONTHS: Readonly<Record<string, number>> = buildMonths([
   [10, 'OCTUBRE'],
   [11, 'NOVIEMBRE'],
   [12, 'DICIEMBRE DIC'],
-  // Turkish
   [1, 'OCAK'],
   [2, 'SUBAT'],
   [3, 'MART'],
@@ -308,7 +276,7 @@ export const MONTHS: Readonly<Record<string, number>> = buildMonths([
   [12, 'ARALIK'],
 ]);
 
-/** Regex alternation of all month names, longest first (so `MAYIS` wins over `MAY`). */
+/** Longest first, so `MAYIS` wins over `MAY`. */
 export const MONTH_PATTERN = Object.keys(MONTHS)
   .sort((a, b) => b.length - a.length)
   .join('|');
@@ -325,7 +293,6 @@ function buildMonths(
   return months;
 }
 
-/** US state codes — a "CA 95815" ZIP line marks a US receipt (month-first dates). */
 export const US_STATES = [
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID',
   'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO',
@@ -333,11 +300,7 @@ export const US_STATES = [
   'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
 ] as const; // prettier-ignore
 
-// ─── Merchant ────────────────────────────────────────────────────────────────
-
-/** Lines that are never the shop name: contact details, tax ids, receipt furniture, greetings. */
 export const NOT_MERCHANT_WORDS = [
-  // Contact & web
   'TEL',
   'TELEFON',
   'PHONE',
@@ -347,7 +310,6 @@ export const NOT_MERCHANT_WORDS = [
   'HTTP',
   'HTTPS',
   'E MAIL',
-  // Tax ids
   'UST ID',
   'UST IDNR',
   'UST TD',
@@ -363,7 +325,6 @@ export const NOT_MERCHANT_WORDS = [
   'VERGI',
   'TAX ID',
   'ABN',
-  // Receipt furniture
   'RECEIPT',
   'KASSENBON',
   'BON',
@@ -392,7 +353,6 @@ export const NOT_MERCHANT_WORDS = [
   'TABLE',
   'TISCH',
   'MESA',
-  // Greetings
   'WELCOME',
   'WILLKOMMEN',
   'BIENVENUE',
@@ -409,7 +369,6 @@ export const NOT_MERCHANT_WORDS = [
   'TESEKKURLER',
 ] as const;
 
-/** Street suffixes glued to a German street name ("Kennedyplatz 2", "Lindenallee 12"). */
 export const STREET_SUFFIXES = [
   'PLATZ',
   'WEG',
@@ -420,7 +379,6 @@ export const STREET_SUFFIXES = [
   'UFER',
 ] as const;
 
-/** Standalone street words (only count on a line that also has a number). */
 export const STREET_WORDS = [
   'STREET',
   'ST.',

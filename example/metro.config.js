@@ -4,18 +4,13 @@ const { withMetroConfig } = require('react-native-monorepo-config');
 
 const root = path.resolve(__dirname, '..');
 
-/**
- * Metro configuration
- * https://facebook.github.io/metro/docs/configuration
- *
- * @type {import('metro-config').MetroConfig}
- */
+/** @type {import('metro-config').MetroConfig} */
 const config = withMetroConfig(getDefaultConfig(__dirname), {
   root,
   dirname: __dirname,
 });
 
-// The integration suite bundles a PDF fixture (src/integration/fixtures).
+// src/integration/fixtures.ts require()s a PDF.
 config.resolver.assetExts = [...config.resolver.assetExts, 'pdf'];
 
 module.exports = config;

@@ -22,7 +22,6 @@ const NET_PREFIX = wordsRe(NET_PREFIX_WORDS, { prefix: true });
 const TAX_INCLUDED = wordsRe(TAX_INCLUDED_WORDS);
 const TAX = wordsRe(TAX_WORDS);
 const TAX_ALL = wordsRe(TAX_WORDS, { flags: 'g' });
-/** Every word that labels an amount line, for checking whether a line is only labels. */
 const AMOUNT_LABELS_ALL = wordsRe(
   [
     ...TOTAL_STRONG_WORDS,
@@ -34,22 +33,16 @@ const AMOUNT_LABELS_ALL = wordsRe(
   { flags: 'g' }
 );
 
-/** How the words in front of an amount relate to the total. */
 export type Label =
-  /** No words (only punctuation or currency): belongs to the previous label. */
+  /** The amount joins the previous label's run. */
   | { kind: 'none' }
-  /** A total label, with its strength. */
   | { kind: 'total'; strength: number }
-  /** A label whose amount is never the total (subtotal, tax, change, tip, …). */
   | { kind: 'excluded' }
-  /** Any other words (an item name). */
   | { kind: 'other' };
 
 /**
- * Classifies the words in front of an amount.
- * @param countsExclude  Item-count words ("ITEMS 3") exclude the amount. On
- *   for labelled totals; off for the largest-amount fallback, where product
- *   lines such as "Item 5,00" must still count.
+ * @param countsExclude Off for the largest-amount fallback, where `Item 5,00`
+ *   is a product line.
  */
 export function classifyLabel(norm: string, countsExclude = true): Label {
   const words = blankOutCurrencies(norm);
@@ -63,7 +56,6 @@ export function classifyLabel(norm: string, countsExclude = true): Label {
   return strength > 0 ? { kind: 'total', strength } : { kind: 'other' };
 }
 
-/** How strongly the words announce the total (0 when they don't). */
 export function totalStrength(norm: string): number {
   if (TOTAL_STRONG.test(norm)) {
     return SCORES.total.strongLabel;
@@ -77,12 +69,7 @@ export function totalStrength(norm: string): number {
   return 0;
 }
 
-/**
- * True for a line that only labels an amount ("Total items: 3", "TOTAL",
- * "EUR") — never a shop name. Shop names that merely contain such a word
- * ("TOTAL WINE & MORE", "THE SPORTS BAR") are not matched: they have other
- * words and no digits or colon.
- */
+/** Shop names such as `TOTAL WINE & MORE` pass: other words, no digit or colon. */
 export function isAmountLabelLine(norm: string): boolean {
   const labelled =
     totalStrength(norm) > 0 || NOT_TOTAL.test(norm) || COUNT.test(norm);
@@ -91,10 +78,6 @@ export function isAmountLabelLine(norm: string): boolean {
   return onlyLabels || (labelled && /[\d:]/.test(norm));
 }
 
-/**
- * True when the amount after these words can't be the total: subtotal,
- * tax, change, tip, tendered cash, discount, net amount or item count.
- */
 function isExcluded(words: string, countsExclude: boolean): boolean {
   if (NET_PREFIX.test(words)) {
     return true;
@@ -105,8 +88,6 @@ function isExcluded(words: string, countsExclude: boolean): boolean {
   if (!NOT_TOTAL.test(words)) {
     return false;
   }
-  // "Total inkl. MwSt", "Total after tax", "TOTAL (IVA incluido)": the tax word
-  // alone doesn't exclude a total whose tax is included.
   if (TAX_INCLUDED.test(words) && TAX.test(words)) {
     return NOT_TOTAL.test(words.replace(TAX_ALL, ' '));
   }

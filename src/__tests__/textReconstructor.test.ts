@@ -4,29 +4,12 @@ import { join } from 'path';
 import { reconstructText } from '../textReconstructor';
 import type { ScanMetadata, TextBlock } from '../NativeDocumentScanner';
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-
 interface FixtureOptions {
   lineWidth?: number;
   minConfidence?: number | null;
   rowGroupingFactor?: number;
 }
 
-/**
- * Shape of every JSON file in src/__fixtures__/.
- *
- * Drop a new .json file in that folder and it will automatically appear
- * as a Jest test case — no code changes needed.
- *
- * Fields:
- *   description   — Human-readable label shown in test output.
- *   metadata      — Copy the `metadata` field from your ScanResult verbatim.
- *   text          — The raw `text` field from the ScanResult (used by V2 path).
- *   blocks        — The `blocks` array from the ScanResult (used by V1 path).
- *   options       — Optional overrides forwarded to reconstructText().
- *   expected      — If provided, the test asserts exact equality.
- *                   If null / omitted, the test uses a Jest snapshot instead.
- */
 interface Fixture {
   _comment?: string;
   description: string;
@@ -36,8 +19,6 @@ interface Fixture {
   options?: FixtureOptions;
   expected?: string | null;
 }
-
-// ─── Test suite ──────────────────────────────────────────────────────────────
 
 const FIXTURES_DIR = join(__dirname, '..', '__fixtures__');
 

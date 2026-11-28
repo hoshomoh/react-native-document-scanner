@@ -1,17 +1,9 @@
 import Foundation
 
-/** Describes which OCR engine and configuration produced a ScanResult. */
 struct ScanMetadata {
-    /// Platform identifier. Always "ios".
     let platform: String
-    /// OCR version requested (1 = Raw, 2 = Heuristic / RecognizeDocuments on iOS 26+).
     let textVersion: Int
-    /// Image filter that was applied to the image before OCR.
     let filter: String
-    /// The specific OCR engine used, or "none" if OCR was not requested.
-    /// - "RecognizeDocumentsRequest": iOS 26+ native document understanding (V2).
-    /// - "VNRecognizeTextRequest": Vision framework text request (V1 or V2 on iOS < 26).
-    /// - "none": OCR was not performed (includeText was false).
     let ocrEngine: String
 
     var dictionary: [String: Any] {
@@ -19,18 +11,14 @@ struct ScanMetadata {
     }
 }
 
-/** Represents the geometric bounds of a text block in normalized coordinates (0.0 - 1.0), top-left origin. */
+/** Normalized 0–1, top-left origin. */
 struct Frame {
-    /// Horizontal position of the top-left corner.
     let x: Double
-    /// Vertical position of the top-left corner.
     let y: Double
-    /// Width of the bounding box.
     let width: Double
-    /// Height of the bounding box.
     let height: Double
 
-    /** Converts a Vision rect (normalized, bottom-left origin) to a top-left-origin frame. */
+    /** Normalized, bottom-left origin. */
     init(visionRect box: CGRect) {
         self.x = Double(box.origin.x)
         self.y = Double(1.0 - box.origin.y - box.size.height)
@@ -50,13 +38,10 @@ struct Frame {
     }
 }
 
-/** Represents a recognized block of text with its position and confidence level. */
 struct TextBlock {
-    /// The recognized text string.
     let text: String
-    /// The bounding box of the text.
     let frame: Frame
-    /// The confidence level of the recognition (0.0 - 1.0).
+    /// 0–1.
     let confidence: Double?
 
     var dictionary: [String: Any] {
@@ -65,10 +50,6 @@ struct TextBlock {
         return dict
     }
 }
-
-/* ------------------------------------------------------------------------- */
-/* iOS 26+ document structure                                                */
-/* ------------------------------------------------------------------------- */
 
 struct DocumentTableCell {
     let text: String
@@ -128,7 +109,7 @@ struct DocumentBarcode {
 }
 
 struct DetectedData {
-    /// One of the `DetectedDataType` raw values on the JS side.
+    /// A JS `DetectedDataType` raw value.
     let type: String
     let text: String
     let value: String?
@@ -162,14 +143,13 @@ struct DocumentStructure {
     }
 }
 
-/** OCR engine that produced a result. Raw values match the JS `OcrEngine` enum. */
+/** Raw values must match JS `OcrEngine`. */
 enum OcrEngineName: String {
     case recognizeDocuments = "RecognizeDocumentsRequest"
     case visionTextRequest = "VNRecognizeTextRequest"
     case none = "none"
 }
 
-/** Output of a text recognizer for one page, including which engine actually ran. */
 struct RecognitionOutput {
     let text: String
     let blocks: [TextBlock]
@@ -177,11 +157,6 @@ struct RecognitionOutput {
     let engine: OcrEngineName
 }
 
-/* ------------------------------------------------------------------------- */
-/* Result                                                                    */
-/* ------------------------------------------------------------------------- */
-
-/** Represents the final result of a processed page. */
 struct ScanResult {
     let uri: String?
     let mimeType: String?
@@ -196,7 +171,6 @@ struct ScanResult {
     let structure: DocumentStructure?
     let metadata: ScanMetadata
 
-    /** Converts the struct to a Dictionary for the React Native bridge. */
     var dictionary: [String: Any] {
         var dict: [String: Any] = [
             "width": width,

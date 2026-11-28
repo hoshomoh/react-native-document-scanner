@@ -1,63 +1,33 @@
 package com.documentscanner
 
-/**
- * Configuration constants for the OCR engine.
- * Tuning these values affects how the TextRecognizer reconstructs layout from raw text blocks.
- */
 object OCRConfiguration {
     
-    // --- V2 Clustering Heuristics ---
     
-    /**
-     * Height Compatibility Threshold.
-     * Blocks must have similar heights to be clustered.
-     * Formula: minH / maxH >= threshold
-     */
+    /** Minimum smaller / larger height ratio of an element and a line to merge them. */
     const val HEIGHT_COMPATIBILITY_THRESHOLD: Double = 0.40
     
-    /**
-     * Overlap Ratio Threshold.
-     * Vertical intersection divided by min height.
-     */
+    /** Vertical intersection divided by the smaller height. */
     const val OVERLAP_RATIO_THRESHOLD: Double = 0.50
     
-    /**
-     * Centerline Distance Factor.
-     * Max allowed vertical distance between centers as a factor of typical line height.
-     */
+    /** Max distance between centerlines, in multiples of the larger height. */
     const val CENTERLINE_DISTANCE_FACTOR: Double = 0.70
     
     /**
-     * Adaptive Cluster Growth Limits.
-     * Prevents lines from becoming too tall after merging blocks.
+     * Max merged line height, in multiples of the larger height. STACKED applies
+     * when the element overlaps the line horizontally.
      */
     const val STACKED_GROWTH_LIMIT: Double = 1.2
     const val SKEWED_GROWTH_LIMIT: Double = 2.0
 
-    /**
-     * Overlap Tie Tolerance.
-     * Two candidate clusters whose overlap ratios differ by less than this are
-     * considered tied; the one with the closer centerline wins.
-     */
+    /** Overlap ratios closer than this are tied; the closer centerline wins. */
     const val OVERLAP_TIE_TOLERANCE: Double = 0.01
     
-    // --- Spacing & Reconstruction ---
     
-    /**
-     * Adaptive Spacing Factor.
-     * Gap width relative to median height to trigger extra spaces.
-     */
+    /** Gaps wider than this many median heights get proportional spacing, not one space. */
     const val ADAPTIVE_SPACING_FACTOR: Double = 1.0
     
-    /**
-     * Space Width Factor.
-     * Determines the "width" of a single space character relative to median height.
-     */
+    /** Width of one space, in median heights. */
     const val SPACE_WIDTH_FACTOR: Double = 0.3
     
-    /**
-     * Maximum Spaces Cap.
-     * Limits the number of consecutive spaces inserted.
-     */
     const val MAX_SPACES: Int = 10
 }

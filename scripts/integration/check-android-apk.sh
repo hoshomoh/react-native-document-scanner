@@ -1,23 +1,15 @@
 #!/usr/bin/env bash
-# Static checks on the example app's release APK (built by run-android.sh or
-# `./gradlew assembleRelease`):
-#
-#   1. The library's own manifest declares no permissions.
-#   2. The example's release APK has no network permission. ML Kit's logging
-#      transport declares INTERNET; the example removes it (src/release manifest),
-#      and the integration suite runs on this APK — so this proves the library
-#      works with no network access at all.
-#   3. Every native library has 16 KB-aligned LOAD segments, and the APK is
-#      zip-aligned for 16 KB pages (Google Play requirement for new apps/updates).
-#
-#   scripts/integration/check-android-apk.sh [path/to/app-release.apk]
+# ML Kit's logging transport declares INTERNET; example/android/app/src/release
+# removes it, and the integration suite runs on this APK, so the network check
+# proves the library works offline.
+# Google Play: apps targeting API 35+ must support 16 KB pages on 64-bit devices.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APK="${1:-$ROOT/example/android/app/build/outputs/apk/release/app-release.apk}"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-# Newest match of a glob, or empty. `|| true`: with pipefail, a glob that matches
-# nothing would otherwise abort the script before it can print a useful error.
+# `|| true`: with pipefail, a glob that matches nothing would otherwise abort
+# the script before it can print a useful error.
 newest() {
   { ls -d "$@" 2>/dev/null || true; } | sort -V | tail -1
 }

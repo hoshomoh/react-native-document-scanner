@@ -21,41 +21,24 @@ import DocumentScanner, {
   DetectedDataType,
 } from './NativeDocumentScanner';
 
-/**
- * Available image filters.
- * Use these constants instead of raw strings for type safety.
- */
 export const Filter = {
-  /** No filter (original colors) */
   COLOR: FilterType.COLOR,
-  /** Desaturated image */
   GRAYSCALE: FilterType.GRAYSCALE,
-  /** High-contrast black & white */
   MONOCHROME: FilterType.MONOCHROME,
-  /** Noise reduction (for noisy photos) */
   DENOISE: FilterType.DENOISE,
-  /** Edge enhancement (for blurry text) */
   SHARPEN: FilterType.SHARPEN,
-  /** Full OCR pipeline: denoise → sharpen → monochrome */
+  /** Denoise → sharpen → monochrome. */
   OCR_OPTIMIZED: FilterType.OCR_OPTIMIZED,
 } as const;
 
-/**
- * Available output formats.
- */
 export const Format = {
-  /** JPEG format (smaller file size) */
   JPG: FormatType.JPG,
-  /** PNG format (lossless) */
   PNG: FormatType.PNG,
 } as const;
 
 /**
- * Opens the system document scanner (VisionKit on iOS, ML Kit on Android).
- *
- * Resolves one `ScanResult` per page. Rejects with `error.code ===
- * ScannerErrorCode.CANCELED` when the user closes the scanner — use
- * `isCancelError` to tell that apart from real failures.
+ * VisionKit on iOS, ML Kit on Android. Rejects with
+ * `ScannerErrorCode.CANCELED` when the user closes the scanner.
  */
 export function scanDocuments(options?: ScanOptions): Promise<ScanResult[]> {
   // Always pass an object: Codegen turns an undefined options argument into a
@@ -63,11 +46,7 @@ export function scanDocuments(options?: ScanOptions): Promise<ScanResult[]> {
   return DocumentScanner.scanDocuments(options ?? {});
 }
 
-/**
- * Processes existing images and PDFs (gallery photos, picked files, data URIs)
- * through the same pipeline as scanned pages. Resolves one result per image
- * and one per PDF page, in input order.
- */
+/** Resolves one result per image and per PDF page, in input order. */
 export function processDocuments(
   options: ProcessOptions
 ): Promise<ScanResult[]> {
@@ -76,12 +55,10 @@ export function processDocuments(
   return DocumentScanner.processDocuments(options ?? { images: [] });
 }
 
-/** Error shape of a rejected `scanDocuments` / `processDocuments` promise. */
 export interface ScannerError extends Error {
   code: ScannerErrorCode;
 }
 
-/** True when `error` is a rejection from this module with the given code. */
 export function isScannerError(
   error: unknown,
   code?: ScannerErrorCode
@@ -95,8 +72,6 @@ export function isScannerError(
 }
 
 /**
- * True when the user closed the scanner without saving.
- *
  * @example
  * try {
  *   const pages = await scanDocuments();

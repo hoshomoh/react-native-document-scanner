@@ -2,10 +2,6 @@ import Foundation
 import Vision
 import DataDetection
 
-/**
- Converts an iOS 26 `DocumentObservation` into the plain `DocumentStructure`
- sent to JavaScript: tables, lists, barcodes and detected data.
- */
 @available(iOS 26.0, *)
 enum DocumentStructureMapper {
 
@@ -19,15 +15,11 @@ enum DocumentStructureMapper {
         )
     }
 
-    /** Converts a Vision region (normalized, bottom-left origin) to a top-left frame. */
     static func frame(of region: NormalizedRegion) -> Frame {
         return Frame(visionRect: region.boundingBox.cgRect)
     }
 
-    /* ----------------------------------------------------------------------- */
-
     private static func table(_ table: DocumentObservation.Container.Table) -> DocumentTable {
-        /* A spanning cell is repeated in every row it covers; keep its first occurrence. */
         var seen = Set<CellPosition>()
         let cells = table.rows.joined().compactMap { cell -> DocumentTableCell? in
             let position = CellPosition(row: cell.rowRange.lowerBound, column: cell.columnRange.lowerBound)
@@ -75,10 +67,6 @@ enum DocumentStructureMapper {
         )
     }
 
-    /* ----------------------------------------------------------------------- */
-    /* Detected data                                                           */
-    /* ----------------------------------------------------------------------- */
-
     private static func detectedData(in text: DocumentObservation.Container.Text) -> [DetectedData] {
         let transcript = text.transcript
         return text.detectedData.map { item in
@@ -93,7 +81,6 @@ enum DocumentStructureMapper {
         }
     }
 
-    /** The matched substring, or "" if the range does not fit the transcript. */
     private static func matchedText(_ range: Range<String.Index>?, in transcript: String) -> String {
         guard let range = range,
               range.lowerBound >= transcript.startIndex,

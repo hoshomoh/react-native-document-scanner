@@ -16,24 +16,18 @@ const NOT_MERCHANT = wordsRe(NOT_MERCHANT_WORDS);
 const ADDRESS = new RegExp(
   `(?:${wordsPattern(STREET_SUFFIXES)})(?![A-Z])|(?<![A-Z])(?:${wordsPattern(STREET_WORDS)})(?![A-Z])`
 );
-/** German street names: an address even without a house number ("Beilsteiner Str."). */
 const STREET = /(?:STRASSE|STRAẞE|STR\.)(?![A-Z])|(?<![A-Z])STR(?![A-Z])/;
-/** "10115 Berlin", "CA 95815", "SW1A 1AA". */
 const POSTCODE =
   /^\d{4,5} [A-Z]|(?<![A-Z])[A-Z]{2} \d{5}(?:-\d{4})?(?!\d)|(?<![A-Z])[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}(?![A-Z])/;
 const WEB_OR_EMAIL = /@|\.(COM|DE|FR|ES|CO\.UK|UK|NET|ORG|TR|NG)(?![A-Z])/;
 const RECEIPT_NUMBER = /#\s*\d|[A-Z]#/;
-/** Clock-like text, even when it is not a valid time ("0:30 PM"). */
+/** Also catches invalid times (`0:30 PM`), which `fact.times` drops. */
 const CLOCK = /(?<!\d)\d{1,2}:\d{2}(?!\d)/;
-/** Store numbers after the name: "#1234", "Store 0042", "Filiale Nr. 12". */
 const STORE_NUMBER_SUFFIX =
   /\s*(?:#\s*\d+|(?<![A-Za-z])(?:store|filiale|branch|magasin|tienda|sube|şube)\s*(?:no\.?|nr\.?)?\s*#?\s*\d+)\s*$/i;
 const DECORATION = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}.)'’]+$/gu;
 
-/**
- * Finds the shop name: the first plausible line near the top. With blocks,
- * a clearly taller line just below (a logo-sized name under a slogan) wins.
- */
+/** A taller line just below the first wins: a logo-sized name under a slogan. */
 export function findMerchant(
   facts: readonly LineFacts[]
 ): ReceiptField | undefined {
@@ -58,7 +52,6 @@ export function findMerchant(
       };
 }
 
-/** Lines in the top part of the receipt — measured on the text itself, not the photo. */
 function headerLines(facts: readonly LineFacts[]): readonly LineFacts[] {
   const lines = facts.map((f) => f.line);
   const geometry = lines.every(
@@ -113,7 +106,6 @@ function medianHeight(facts: readonly LineFacts[]): number {
   return heights[Math.floor(heights.length / 2)] ?? 0.01;
 }
 
-/** The shop name without decoration or store numbers: "*** CORNER SHOP #1234 ***" → "CORNER SHOP". */
 function merchantName(text: string): string {
   return stripDecoration(
     stripDecoration(text).replace(STORE_NUMBER_SUFFIX, '')
@@ -124,7 +116,6 @@ function stripDecoration(text: string): string {
   return text.replace(DECORATION, '').trim();
 }
 
-/** Lines that can't be the shop name: amounts, dates, times, addresses, contact details, labels, … */
 function isNotMerchant(fact: LineFacts): boolean {
   const name = merchantName(fact.line.text);
   const letters = countLetters(name);

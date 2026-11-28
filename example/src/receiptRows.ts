@@ -5,13 +5,11 @@ import {
 
 export interface ReceiptRow {
   label: string;
-  /** The parsed value, or '—' when the receipt did not show it. */
   value: string;
 }
 
 const MISSING = '—';
 
-/** The receipt fields the demo shows, in display order. */
 export function receiptRows(result: ScanResult): ReceiptRow[] {
   const receipt = parseReceipt(result);
   return [

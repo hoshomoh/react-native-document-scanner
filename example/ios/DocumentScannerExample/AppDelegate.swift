@@ -10,9 +10,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     return true
   }
 
-  /// Tells the integration suite it runs in the Simulator, where Vision finds no
-  /// barcodes. JS reads it with `Settings.get('dsitDeviceKind')`. Registered
-  /// defaults are not persisted.
+  /// Read by the JS integration suite (example/src/integration/launch.ts).
   private func registerDeviceKind() {
     #if targetEnvironment(simulator)
     UserDefaults.standard.register(defaults: ["dsitDeviceKind": "simulator"])

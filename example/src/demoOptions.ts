@@ -8,7 +8,6 @@ import {
   type ScanOptions,
 } from '@hoshomoh/react-native-document-scanner';
 
-/** What the demo's settings screen edits. Numbers stay strings while typed. */
 export interface DemoSettings {
   maxPageCount: string;
   quality: string;
@@ -29,7 +28,6 @@ export const DEFAULT_SETTINGS: DemoSettings = {
   textVersion: '2',
 };
 
-/** Parses a typed number, falling back to the default when the field is empty or invalid. */
 function numberOr(typed: string, fallback: string): number {
   const value = Number(typed);
   return typed.trim() !== '' && Number.isFinite(value)
@@ -37,7 +35,6 @@ function numberOr(typed: string, fallback: string): number {
     : Number(fallback);
 }
 
-/** Options shared by scanning and processing, read from the settings screen. */
 function sharedOptions(settings: DemoSettings) {
   return {
     quality: numberOr(settings.quality, DEFAULT_SETTINGS.quality),
@@ -66,7 +63,6 @@ export function buildProcessOptions(
   return { ...sharedOptions(settings), images };
 }
 
-/** Settings state plus a per-field setter, e.g. `set('quality')('0.9')`. */
 export function useDemoSettings() {
   const [settings, setSettings] = React.useState(DEFAULT_SETTINGS);
   const set = React.useCallback(

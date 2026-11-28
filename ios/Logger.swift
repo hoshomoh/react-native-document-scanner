@@ -1,11 +1,6 @@
 import Foundation
 
-/**
- Logging for the Document Scanner. Info, warning and debug messages are
- printed in debug builds only; errors are always printed.
-
- Never pass file paths, URIs or recognised text: receipts are personal data.
- */
+/** Never pass file paths, URIs or recognised text: receipts are personal data. */
 enum Logger {
     private static let prefix = "[DocumentScanner]"
 

@@ -14,7 +14,6 @@
   id _impl;
 }
 
-/* Copies an optional codegen string array into an NSArray. */
 static void putStringArray(NSMutableDictionary *dict, NSString *key,
                            const std::optional<facebook::react::LazyVector<NSString *>> &value) {
   if (!value.has_value()) {
@@ -94,7 +93,6 @@ static void putStringArray(NSMutableDictionary *dict, NSString *key,
                   reject:(RCTPromiseRejectBlock)reject {
   NSMutableDictionary *dict = [NSMutableDictionary new];
 
-  /* Convert images array */
   NSMutableArray *images = [NSMutableArray new];
   for (NSString *img : options.images()) {
     [images addObject:img];

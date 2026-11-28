@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Runs the on-device integration suite on a connected Android emulator/device
-# against a Release build (bundled JS and assets).
-#
-#   scripts/integration/run-android.sh
-#
-# Env: SKIP_BUILD=1 installs an existing APK instead of building.
-#      APK=<path> APK to install (default: the example's release output).
-#      ABI=<abis> ABIs to build, comma separated (default: the device's ABI).
-#      TIMEOUT=<seconds> (default 900). ANDROID_SERIAL selects the device.
-# The device log is kept in example/android/app/build/integration-logs/ for CI artifacts.
+# ANDROID_SERIAL (read by adb) selects the device.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -32,8 +23,8 @@ echo "▸ Device: $(device_prop ro.product.model)  API $(device_prop ro.build.ve
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   BUILD_ABI="${ABI:-$DEVICE_ABI}"
   echo "▸ Building release APK for $BUILD_ABI"
-  # React Native's bundle task does not track asset *content*, so regenerate the
-  # bundle and its resources to avoid testing stale fixtures.
+  # React Native's bundle task tracks only JS/TS inputs, so changed fixture
+  # images would otherwise ship stale.
   rm -rf "$ROOT/example/android/app/build/generated/res/react" \
          "$ROOT/example/android/app/build/generated/assets/react"
   (cd "$ROOT/example/android" && ./gradlew assembleRelease \

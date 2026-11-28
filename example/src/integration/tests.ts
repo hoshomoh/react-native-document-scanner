@@ -27,24 +27,21 @@ import {
   type TestCase,
 } from './runner';
 
-/* Expected values below are exactly what scripts/integration/generate-fixtures.swift draws. */
+/* Expected values below are what scripts/integration/generate-fixtures.swift draws. */
 
-/** Receipt fixtures are drawn 1000 × 1500 px (`receiptWidth` in the generator). */
 const RECEIPT_WIDTH = 1000;
 const RECEIPT_HEIGHT = 1500;
 
-/** The invoice PDF is A4 (595 × 842 pt), rendered at 300 dpi → about 2479 × 3508 px. */
+/** A4 (595 × 842 pt) rendered at 300 dpi. */
 const A4_PAGE_WIDTH = 2479;
 const A4_PAGE_HEIGHT = 3508;
-/** Rounding differs by a pixel between platforms. */
 const PIXEL_TOLERANCE = 2;
 
-/** Message both platforms use when refusing remote sources. */
+/** Must match the native SourceLoader refusal text on both platforms. */
 const LOCAL_ONLY_MESSAGE = 'only local sources are read';
 
 const isIOS = Platform.OS === 'ios';
 const iosMajor = isIOS ? parseInt(String(Platform.Version), 10) : 0;
-/** iOS 26+ runs V2 through RecognizeDocumentsRequest (document structure available). */
 const hasDocumentRequest = isIOS && iosMajor >= 26;
 
 const expectedV2Engine = !isIOS
@@ -60,7 +57,6 @@ const onlyIOS26 = () =>
   hasDocumentRequest ? undefined : 'needs iOS 26+ (RecognizeDocumentsRequest)';
 const onlyIOS = () => (isIOS ? undefined : 'iOS only');
 
-/** If scanDocuments() has not settled after this long, the scanner UI is open. */
 const SCANNER_OPEN_GRACE_MS = 2000;
 
 function single(results: ScanResult[]): ScanResult {
@@ -110,7 +106,6 @@ function assertBlocks(r: ScanResult, expectConfidence: boolean) {
   }
 }
 
-/** Runs receipt assertions; on failure, appends the OCR lines so CI logs show what was read. */
 function withOcrContext(r: ScanResult, check: () => void) {
   try {
     check();
@@ -177,7 +172,7 @@ export const TESTS: TestCase[] = [
       const r = single(
         await processDocuments({ images: [fixtureUri('receiptUsExifRotated')] })
       );
-      // Stored pixels are 1500x1000 with orientation 6; upright output is 1000x1500.
+      // Stored pixels are 1500x1000 with EXIF orientation 6.
       assertEqual(r.width, RECEIPT_WIDTH, 'width');
       assertEqual(r.height, RECEIPT_HEIGHT, 'height');
       assertUsReceipt(r);
@@ -279,11 +274,10 @@ export const TESTS: TestCase[] = [
     name: 'source: raw base64 JPEG (starts with "/9j/", not a path)',
     run: async () => {
       const r = single(await processDocuments({ images: [TINY_JPEG_BASE64] }));
-      // The bytes decoded as the 700×200 fixture image (not treated as a path)…
       assertEqual(r.width, 700, 'width');
       assertEqual(r.height, 200, 'height');
       assertEqual(r.mimeType, 'image/jpeg', 'mimeType');
-      // …and were read. Only the unambiguous words: small JPEGs can read "OK" as "0K".
+      // Not "OK": OCR of the small JPEG can read it as "0K".
       assertContains(r.text, 'RAW BASE64', 'text');
     },
   },
@@ -414,8 +408,7 @@ export const TESTS: TestCase[] = [
         money.some((m) => m.value === '7.30' && m.currency === 'GBP'),
         `expected £7.30 money match, got ${JSON.stringify(money)}`
       );
-      // Vision's barcode detector does not run in the iOS Simulator (the same
-      // request finds this QR code on macOS and on devices), so only assert it on devices.
+      // Vision finds no barcodes in the iOS Simulator.
       if (!ctx.simulator) {
         const qr = structure!.barcodes.find(
           (b) => b.payload === 'RCPT-2026-11-22-0042'
@@ -540,7 +533,6 @@ export const TESTS: TestCase[] = [
     name: 'errors: options without images → CONFIGURATION_ERROR',
     run: async () => {
       await assertRejects(
-        // Deliberately invalid: JS callers without types can send this.
         processDocuments({} as Parameters<typeof processDocuments>[0]),
         ScannerErrorCode.CONFIGURATION_ERROR
       );
@@ -557,9 +549,6 @@ export const TESTS: TestCase[] = [
   },
   {
     name: 'scan: scanDocuments() without options is safe; a second scan is refused',
-    // The scanner UI stays open afterwards (on simulators where VisionKit's camera
-    // is supported), so the runner schedules this after every other test, and it
-    // only runs automated: from the button it would cover the results.
     terminal: true,
     skip: (ctx) => {
       if (!isIOS || !ctx.simulator) {
@@ -570,7 +559,7 @@ export const TESTS: TestCase[] = [
         : 'runs only from the CI launcher (it leaves the camera scanner open)';
     },
     run: async () => {
-      // No options: used to crash iOS (null C++ reference from Codegen).
+      // Regression: no options used to crash iOS (null C++ reference from Codegen).
       const first = scanDocuments().then(
         () => 'resolved' as const,
         (e: unknown) => e
@@ -589,13 +578,11 @@ export const TESTS: TestCase[] = [
       clearTimeout(timer);
 
       if (firstSettled === 'open') {
-        // The scanner UI is showing: the concurrent call must be refused.
         assert(
           isScannerError(second, ScannerErrorCode.OPERATION_FAILED),
           `second scan: expected OPERATION_FAILED, got ${JSON.stringify(second)}`
         );
       } else {
-        // No document camera on this runtime: both calls report it.
         assert(
           isScannerError(firstSettled, ScannerErrorCode.NOT_SUPPORTED) &&
             isScannerError(second, ScannerErrorCode.NOT_SUPPORTED),
