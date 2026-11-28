@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/hoshomoh/react-native-document-scanner/compare/react-native-document-scanner@v2.0.0...react-native-document-scanner@v3.0.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* on-device receipt reading, PDFs and iOS 26 document structure, RN 0.88 and Android 16 KB pages ([#7](https://github.com/hoshomoh/react-native-document-scanner/issues/7))
+
+### Features
+
+* on-device receipt reading, PDFs and iOS 26 document structure, RN 0.88 and Android 16 KB pages ([#7](https://github.com/hoshomoh/react-native-document-scanner/issues/7)) ([fd6b696](https://github.com/hoshomoh/react-native-document-scanner/commit/fd6b69658bc1f33ea902059d58a9a06b9048a7c5))
+
 ## [2.0.0](https://github.com/hoshomoh/react-native-document-scanner/compare/react-native-document-scanner@v1.2.1...react-native-document-scanner@v2.0.0) (2026-03-12)
 
 
